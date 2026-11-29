@@ -1122,17 +1122,17 @@ function textSheet(title, value, buttons, hint) {
 /* 页面导航 */
 var nav = ['s-home'];
 var onShow = {};
-var transTimer = null;
+var transTimer = null, pendingClearChat = false;
 function clearTrans() {
   if (transTimer) { clearTimeout(transTimer); transTimer = null; }
   document.querySelectorAll('.screen').forEach(function (el) {
     el.classList.remove('leaving', 'in-fwd', 'out-fwd', 'in-back', 'out-back');
     if (!el.classList.contains('active')) el.classList.remove('leaving');
   });
-  var sc = $('s-chat');
-  if (sc && !sc.classList.contains('active')) clearChatLook();
+  if (pendingClearChat) { pendingClearChat = false; clearChatLook(); }
 }
 function activate(id, isBack) {
+  if (id === 's-chat') pendingClearChat = false;
   clearTrans();
   closeCloud();   /* 换页（退出聊天回列表等）云朵自动收起 */
   var prev = document.querySelector('.screen.active'), next = $(id);
@@ -1148,7 +1148,10 @@ function activate(id, isBack) {
       transTimer = setTimeout(clearTrans, 320);
     }
   }
-  if ((id === 's-home' || id === 's-list') && (!animating || !prev || prev.id !== 's-chat')) clearChatLook();
+  if (id === 's-home' || id === 's-list') {
+    if (animating && prev && prev.id === 's-chat') pendingClearChat = true;
+    else clearChatLook();
+  }
   next.classList.add('active');
   if (onShow[id]) onShow[id]();
 }
