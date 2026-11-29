@@ -355,7 +355,7 @@ button { cursor:pointer; }
 .app .tile { width:var(--icon-size); height:var(--icon-size); border-radius:var(--icon-radius); display:flex; align-items:center; justify-content:center; color:#fff; box-shadow:var(--icon-shadow); }
 .app:active .tile { transform:scale(.93); }
 .app .tile svg { width:var(--icon-glyph-size); height:var(--icon-glyph-size); fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
-.app span { font-size:var(--icon-label-size); }
+.app span { font-size:var(--icon-label-size); color:var(--hm-icon-color, inherit); }
 
 /* 桌面：编辑排列模式 */
 #s-home .app, #s-home .wdg { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }

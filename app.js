@@ -107,7 +107,7 @@ var THOUGHT_RULES = '当原有心声功能要求生成时，在回复最末尾�
 var MOMENT_RULES = '你和用户互为朋友圈好友。上文提供了最近动态及动态 ID。需要发动态、点赞或评论时，在回复最末尾写一个 <朋友圈> 标签，里面每行一项，没有的项整行省略：\n发布：新动态正文，不超过 100 字\n点赞：动态ID，多个用逗号隔开\n评论：动态ID｜评论内容｜被回复的人（可省略；最多 4 条，每条一行）\n例如：\n<朋友圈>\n点赞：m1\n评论：m1｜哈哈这张好看\n</朋友圈>\n不要重复评论已互动内容，不要频繁发动态；没有互动时不要写这个标签。朋友圈标签不是聊天正文。';
 var DEFAULTS = {
   baseUrl: '', apiKey: '', model: '', temperature: 0.8,
-  stream: false, themeId: 'default', customCss: '', homeBg: '', fontUrl: '', fontData: '', fontName: '',
+  stream: false, themeId: 'default', customCss: '', homeBg: '', listBg: '', iconLabelColor: '', fontUrl: '', fontData: '', fontName: '',
   secBaseUrl: '', secApiKey: '', secModel: '',
   scanDepth: 5, worldBookMaxChars: 6000, defaultContext: 30, ctxWindow: 25, ctxStep: 30,
   segMax: 300, profileMax: 800, memCompressAt: 6000, memStageMax: 1500, memAutoCompress: true, memConfirm: false, memTemp: 0.2, tokBudgetOn: false, tokBudget: 60000, maxOutTokens: 0, stickerPromptLimit: 60, period: null, myProfile: null, musicApi: '', musicApiBackup: '', apiPresets: [], activePresetId: null, secApiPresets: [], activeSecPresetId: null, weather: null, homeLayout: null,
@@ -125,6 +125,7 @@ var DEFAULTS = {
 var settings = Object.assign({}, DEFAULTS);
 var notifyFile = '';   /* 上传的提示音文件（data URI，单独存） */
 var homeBgFile = '';   /* 上传的桌面壁纸原图（单独存，不压缩） */
+var listBgFile = '';   /* 上传的聊天列表背景原图（单独存，不压缩） */
 async function loadSettings() {
   var row = await dbGet('settings', 'app');
   settings = Object.assign({}, DEFAULTS, row ? row.value : {});
@@ -4199,8 +4200,11 @@ function applyTheme() {
   if (t && t.vars) {
     css += ':root{' + Object.keys(t.vars).map(function (k) { return '--' + k + ':' + t.vars[k] + ';'; }).join('') + '}\n';
   }
+  if (settings.iconLabelColor) css += ':root{--hm-icon-color:' + settings.iconLabelColor + ';}\n';
   var wpSrc = homeBgFile || settings.homeBg;   /* 桌面壁纸：想改填充方式，改下面的 background-size / background-position */
   if (wpSrc) css += '#s-home{background-image:url("' + String(wpSrc).replace(/"/g, '%22') + '");background-size:cover;background-position:center}\n';
+  var listWpSrc = listBgFile || settings.listBg;
+  if (listWpSrc) css += '#s-list{background-image:url("' + String(listWpSrc).replace(/"/g, '%22') + '");background-size:cover;background-position:center}#s-list>.bar,#s-list .ltabs{background:color-mix(in srgb,var(--card) 58%,transparent);backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px)}\n';
   var fsrc = settings.fontData || settings.fontUrl;
   if (fsrc) {
     css += "@font-face{font-family:'UserFont';src:url('" + String(fsrc).replace(/'/g, '%27') + "');font-display:swap}\n" +
@@ -4209,15 +4213,16 @@ function applyTheme() {
   st.textContent = css + (settings.customCss || '');
 }
 /* ---- 美化预设：把「方案 / 壁纸 / 字体 / 自定义 CSS / 提示音 / 桌面图标」一起存起来，一键切换 ---- */
-var BEAUTY_KEYS = ['clockLayout', 'clockColor', 'dateColor', 'wxColor', 'clockDy', 'dateDy', 'wxDy', 'clockDx', 'dateDx', 'wxDx', 'themeId', 'customCss', 'homeBg', 'fontUrl', 'fontData', 'fontName', 'notifyUrl', 'notifyName', 'iconUrls'];function cloneJ(v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); }
+var BEAUTY_KEYS = ['clockLayout', 'clockColor', 'dateColor', 'wxColor', 'clockDy', 'dateDy', 'wxDy', 'clockDx', 'dateDx', 'wxDx', 'themeId', 'customCss', 'homeBg', 'listBg', 'iconLabelColor', 'fontUrl', 'fontData', 'fontName', 'notifyUrl', 'notifyName', 'iconUrls'];function cloneJ(v) { return v === undefined ? v : JSON.parse(JSON.stringify(v)); }
 function beautySnapshot() {
   var o = {}; BEAUTY_KEYS.forEach(function (k) { o[k] = cloneJ(settings[k] !== undefined ? settings[k] : DEFAULTS[k]); });
-  o.homeBgFile = homeBgFile || ''; o.notifyFile = notifyFile || ''; return o;
+  o.homeBgFile = homeBgFile || ''; o.listBgFile = listBgFile || ''; o.notifyFile = notifyFile || ''; return o;
 }
 async function applyBeauty(p) {
   BEAUTY_KEYS.forEach(function (k) { var v = p[k] !== undefined ? p[k] : DEFAULTS[k]; settings[k] = cloneJ(v); });
-  homeBgFile = p.homeBgFile || ''; notifyFile = p.notifyFile || '';
+  homeBgFile = p.homeBgFile || ''; listBgFile = p.listBgFile || ''; notifyFile = p.notifyFile || '';
   if (homeBgFile) await dbPut('settings', { key: 'homeBgFile', data: homeBgFile }); else await dbDel('settings', 'homeBgFile');
+  if (listBgFile) await dbPut('settings', { key: 'listBgFile', data: listBgFile }); else await dbDel('settings', 'listBgFile');
   if (notifyFile) await dbPut('settings', { key: 'notifyFile', data: notifyFile }); else await dbDel('settings', 'notifyFile');
   await saveSettings(); applyTheme(); onShow['s-beauty']();
 }
@@ -4283,6 +4288,26 @@ onShow['s-beauty'] = function () {
         }); f.click();
       } }),
       h('button', { class: 'btn', text: '清除', onclick: clearWp }))));
+  var lwpSrc = listBgFile || settings.listBg;
+  var lwp = h('div', { class: 'bg-prev', text: lwpSrc ? '' : '未设置聊天列表背景' });
+  if (lwpSrc) lwp.style.backgroundImage = 'url("' + lwpSrc.replace(/"/g, '%22') + '")';
+  var lwu = h('input', { type: 'text', placeholder: '聊天列表背景图片网址 https://…', value: settings.listBg || '' });
+  lwu.style.cssText = 'width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);margin-bottom:8px';
+  async function clearListWp() { settings.listBg = ''; listBgFile = ''; await dbDel('settings', 'listBgFile'); await saveSettings(); applyTheme(); onShow['s-beauty'](); }
+  body.appendChild(h('div', { class: 'glass' }, h('h4', { text: '聊天列表背景（推荐用网址，不占本机空间；上传的是原图，不压缩）' }), lwp, lwu,
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn primary', text: '应用网址', onclick: async function () {
+        settings.listBg = lwu.value.trim(); listBgFile = ''; await dbDel('settings', 'listBgFile'); await saveSettings(); applyTheme(); onShow['s-beauty'](); toast(settings.listBg ? '已应用' : '已清除'); } }),
+      h('button', { class: 'btn', text: '上传原图', onclick: function () {
+        var f = h('input', { type: 'file', accept: 'image/*' });
+        f.addEventListener('change', function () {
+          var file = f.files[0]; if (!file) return;
+          var rd = new FileReader(); rd.onload = async function () {
+            listBgFile = rd.result; settings.listBg = ''; await dbPut('settings', { key: 'listBgFile', data: listBgFile }); await saveSettings(); applyTheme(); onShow['s-beauty'](); toast('已应用（' + (file.size / 1048576).toFixed(1) + 'MB 原图）');
+          }; rd.onerror = function () { toast('图片读取失败'); }; rd.readAsDataURL(file);
+        }); f.click();
+      } }),
+      h('button', { class: 'btn', text: '清除', onclick: clearListWp }))));
   var fu = h('input', { type: 'text', placeholder: '字体文件网址（.ttf / .otf / .woff2）', value: settings.fontUrl || '' });
   fu.style.cssText = 'width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);margin-bottom:8px';
   body.appendChild(h('div', { class: 'glass' }, h('h4', { text: '字体（应用到所有页面）' }),
@@ -4341,7 +4366,17 @@ onShow['s-beauty'] = function () {
       } }),
       cur0 ? h('button', { class: 'btn', text: '清除', onclick: async function () { delete settings.iconUrls[a.name]; await saveSettings(); onShow['s-beauty'](); } }) : null));
   });
-  body.appendChild(h('div', { class: 'glass' }, h('h4', { text: '桌面图标（自定义图片；回到桌面后生效）' }), ics));
+  var icColorRow = h('div', { class: 'swatches' }), icCur = settings.iconLabelColor || '';
+  [['', '默认'], ['#ffffff', '白'], ['#000000', '黑']].forEach(function (o) {
+    icColorRow.appendChild(h('button', { type: 'button', class: 'swb' + (icCur === o[0] ? ' on' : ''), text: o[1], onclick: async function () { settings.iconLabelColor = o[0]; await saveSettings(); applyTheme(); onShow['s-beauty'](); } }));
+  });
+  var icColorInp = h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(icCur) ? icCur : '#ffffff' });
+  icColorInp.addEventListener('change', async function () { settings.iconLabelColor = icColorInp.value; await saveSettings(); applyTheme(); onShow['s-beauty'](); });
+  icColorRow.appendChild(h('label', { class: 'swb' + (icCur && ['#ffffff', '#000000'].indexOf(icCur.toLowerCase()) < 0 ? ' on' : '') }, '自定义', icColorInp));
+  body.appendChild(h('div', { class: 'glass' }, h('h4', { text: '桌面图标（自定义图片；回到桌面后生效）' }),
+    presetBar('icons', { snap: function () { return { iconUrls: cloneJ(settings.iconUrls || {}), iconLabelColor: settings.iconLabelColor || '' }; }, apply: async function (v) { settings.iconUrls = cloneJ(v.iconUrls || {}); if (v.iconLabelColor !== undefined) settings.iconLabelColor = v.iconLabelColor || ''; await saveSettings(); applyTheme(); onShow['s-beauty'](); } }),
+    field('桌面图标文字颜色', icColorRow, '壁纸偏深时可切白色，避免图标文字看不清'),
+    ics));
   var ta = h('textarea', { id: 'beauty-css', placeholder: '/* 例：把对方气泡改成半透明、圆角小一点 */\n.row:not(.me) .bubble { background: rgba(255,255,255,.6); border-radius: 8px; }', spellcheck: 'false' });
   ta.value = settings.customCss || '';
   body.appendChild(h('div', { class: 'glass' }, h('h4', { text: '自定义美化 CSS' }),
@@ -4946,7 +4981,7 @@ var PARTS = [
   { id: 'wb', name: '世界书', stores: ['worldBooks', 'worldBookCategories'] },
   { id: 'stk', name: '表情包', stores: ['stickers', 'stickerCategories'] },
   { id: 'presets', name: '预设（线下写作）', stores: ['offlinePresets'] },
-  { id: 'beauty', name: '美化', stores: ['beautyPresets', 'miniPresets'], settings: BEAUTY_KEYS, files: ['homeBgFile', 'notifyFile'], hint: '主题、壁纸、字体、提示音、图标、CSS 及各种美化预设' },
+  { id: 'beauty', name: '美化', stores: ['beautyPresets', 'miniPresets'], settings: BEAUTY_KEYS, files: ['homeBgFile', 'listBgFile', 'notifyFile'], hint: '主题、壁纸、字体、提示音、图标、CSS 及各种美化预设' },
   { id: 'api', name: 'API 设置', stores: [], settings: API_KEYS_SET, local: ['mp_tts', 'mp_tts_presets'], hint: '含 API Key 和语音(TTS)接口地址/密钥，请自己保管', secret: true },
   { id: 'misc', name: '其它设置', stores: [], settingsRest: true, hint: '世界书扫描深度、记忆条数、气泡速度、通知等' }
 ];
@@ -5042,7 +5077,7 @@ async function exportBlob(partIds, withKey, onStep, opts) {
     var nSet = 0;
     if (keys) { sObj = sObj || {}; keys.forEach(function (k) { if (settings[k] !== undefined) { sObj[k] = settings[k]; nSet++; } }); }
     if (p.local) { p.local.forEach(function (k) { try { var v = localStorage.getItem(k); if (v) { local = local || {}; local[k] = v; nSet++; } } catch (e) {} }); }   /* localStorage 里的 TTS 地址/密钥也带上，换包不用重新填 */
-    if (p.files) { files = files || {}; p.files.forEach(function (k) { var v = k === 'homeBgFile' ? homeBgFile : notifyFile; if (v) { files[k] = v; nSet++; } }); }
+    if (p.files) { files = files || {}; p.files.forEach(function (k) { var v = k === 'homeBgFile' ? homeBgFile : (k === 'listBgFile' ? listBgFile : notifyFile); if (v) { files[k] = v; nSet++; } }); }
     if (!p.stores.length) settingCounts[p.id] = nSet;
   }
   if (local) push(',"local":' + JSON.stringify(local));
@@ -5237,6 +5272,7 @@ async function applyImport(data, partIds, replaceMode) {
     if (p.local && data.local) { p.local.forEach(function (k) { if (data.local[k] != null) { try { localStorage.setItem(k, String(data.local[k])); } catch (e) {} } }); }
     if (p.files && data.files) {
       if (data.files.homeBgFile != null) { homeBgFile = data.files.homeBgFile; await dbPut('settings', { key: 'homeBgFile', data: homeBgFile }); }
+      if (data.files.listBgFile != null) { listBgFile = data.files.listBgFile; await dbPut('settings', { key: 'listBgFile', data: listBgFile }); }
       if (data.files.notifyFile != null) { notifyFile = data.files.notifyFile; await dbPut('settings', { key: 'notifyFile', data: notifyFile }); }
     }
   }
@@ -5456,6 +5492,7 @@ async function applyImportStream(file, partIds, replaceMode, onProgress, chunkSi
       } else if (key === 'files' && wantFiles) {
         var fo = JSON.parse(raw);
         if (fo.homeBgFile != null) { homeBgFile = fo.homeBgFile; await dbPut('settings', { key: 'homeBgFile', data: homeBgFile }); }
+        if (fo.listBgFile != null) { listBgFile = fo.listBgFile; await dbPut('settings', { key: 'listBgFile', data: listBgFile }); }
         if (fo.notifyFile != null) { notifyFile = fo.notifyFile; await dbPut('settings', { key: 'notifyFile', data: notifyFile }); }
       }
     }
@@ -5668,6 +5705,7 @@ async function calcStorageReport(onStep) {
   await scanStore('beautyPresets', function (p) { st.beauty.bytes += JSON.stringify(p).length; st.beauty.n++; });
   await scanStore('miniPresets', function (p) { st.beauty.bytes += JSON.stringify(p).length; st.beauty.n++; });
   if (homeBgFile) { st.beauty.bytes += homeBgFile.length; st.beauty.n++; }
+  if (listBgFile) { st.beauty.bytes += listBgFile.length; st.beauty.n++; }
   if (notifyFile) { st.beauty.bytes += notifyFile.length; st.beauty.n++; }
   if (settings.fontData) { st.beauty.bytes += settings.fontData.length; st.beauty.n++; }
   if (settings.iconUrls) st.beauty.bytes += JSON.stringify(settings.iconUrls).length;
@@ -5846,12 +5884,13 @@ onShow['s-backup'] = renderBackupPage;
 
 /* ---------- 美化页保存总开关 ---------- */
 var beautySnap = null;
-function snapBeauty() { return JSON.stringify({ s: settings, bg: homeBgFile || '', nf: notifyFile || '' }); }
+function snapBeauty() { return JSON.stringify({ s: settings, bg: homeBgFile || '', lbg: listBgFile || '', nf: notifyFile || '' }); }
 function beautyDirty() { return beautySnap !== null && snapBeauty() !== beautySnap; }
 async function restoreBeauty() {
   if (beautySnap === null) return;
-  var o = JSON.parse(beautySnap); settings = o.s; homeBgFile = o.bg; notifyFile = o.nf;
+  var o = JSON.parse(beautySnap); settings = o.s; homeBgFile = o.bg; listBgFile = o.lbg || ''; notifyFile = o.nf;
   if (homeBgFile) await dbPut('settings', { key: 'homeBgFile', data: homeBgFile }); else await dbDel('settings', 'homeBgFile');
+  if (listBgFile) await dbPut('settings', { key: 'listBgFile', data: listBgFile }); else await dbDel('settings', 'listBgFile');
   if (notifyFile) await dbPut('settings', { key: 'notifyFile', data: notifyFile }); else await dbDel('settings', 'notifyFile');
   await saveSettings(); applyTheme(); await renderHome();
 }
@@ -6442,6 +6481,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('mess
   try {
     await openDB(); await loadSettings();
     try { var hb = await dbGet('settings', 'homeBgFile'); homeBgFile = (hb && hb.data) || ''; } catch (e) {}
+    try { var lb = await dbGet('settings', 'listBgFile'); listBgFile = (lb && lb.data) || ''; } catch (e) {}
     try { var nf = await dbGet('settings', 'notifyFile'); notifyFile = (nf && nf.data) || ''; } catch (e) {}
     applyStaticI18n();
     await loadUnread(); applyTheme(); await renderHome(); setTimeout(checkEmergencyRestore, 600);
