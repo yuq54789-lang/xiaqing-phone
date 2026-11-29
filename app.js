@@ -1129,22 +1129,26 @@ function clearTrans() {
     el.classList.remove('leaving', 'in-fwd', 'out-fwd', 'in-back', 'out-back');
     if (!el.classList.contains('active')) el.classList.remove('leaving');
   });
+  var sc = $('s-chat');
+  if (sc && !sc.classList.contains('active')) clearChatLook();
 }
 function activate(id, isBack) {
   clearTrans();
   closeCloud();   /* 换页（退出聊天回列表等）云朵自动收起 */
-  if (id === 's-home' || id === 's-list') clearChatLook();
   var prev = document.querySelector('.screen.active'), next = $(id);
   if (prev === next) { if (onShow[id]) onShow[id](); return; }
+  var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var animating = false;
   if (prev) {
     prev.classList.remove('active');
-    var reduce = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (!reduce) {
+      animating = true;
       prev.classList.add('leaving', isBack ? 'out-back' : 'out-fwd');
       next.classList.add(isBack ? 'in-back' : 'in-fwd');
       transTimer = setTimeout(clearTrans, 320);
     }
   }
+  if ((id === 's-home' || id === 's-list') && (!animating || !prev || prev.id !== 's-chat')) clearChatLook();
   next.classList.add('active');
   if (onShow[id]) onShow[id]();
 }
