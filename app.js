@@ -120,7 +120,8 @@ var DEFAULTS = {
   autoStripFormat: true,         /* 自动去格式：清除 AI 回复里的 Markdown 符号、多余 HTML/XML 标签与空行（新旧消息均生效） */
     enterSend: false,              /* 回车发送（电脑键盘）：开=Enter 发送、Shift+Enter 换行；关=Enter 换行、Ctrl+Enter 发送 */
   sysNotify: false,              /* 页面在后台时发系统通知（需要浏览器允许） */
-  voiceSend: 'audio'             /* 发语音给 AI 的方式：audio=直接发音频（Gemini 等能听的模型）；text=只发文字+语气提示 */
+  voiceSend: 'audio',            /* 发语音给 AI 的方式：audio=直接发音频（Gemini 等能听的模型）；text=只发文字+语气提示 */
+  trEmail: ''                    /* MyMemory 提额邮箱（挂上有效邮箱后，每日免费额度从 5000 字符提高到 50000 字符） */
 };
 var settings = Object.assign({}, DEFAULTS);
 var notifyFile = '';   /* 上传的提示音文件（data URI，单独存） */
@@ -1777,6 +1778,7 @@ async function openChat(cid) {
   var bn = document.getElementById('msg-banner'); if (bn) bn.remove();   /* 进了聊天，顶部的新消息通知条就收起来 */
   var page = await pageMessages(cid, null, PAGE);
   applyChatLook();
+  trGen++;
   $('msgs').innerHTML = ''; oldest = null; lastShownTs = 0;
   renderPage(page, false);
   go('s-chat');
@@ -1835,66 +1837,128 @@ function needTranslate(text, cfg) {
   if (toSc === 'latin') return c.zh > 0 || c.kana > 0 || c.ko > 0 || c.ru > 0 || c.ar > 0 || c.th > 0;
   return c.zh > 0 || c.kana > 0 || c.hasLatinWord || ['ko', 'ru', 'ar', 'th'].some(function (k) { return k !== toSc && c[k] > 0; });
 }
-var trProvider = 0, trCache = {}, trMade = {}, trBrowserBad = false;
+var TR_DEFAULT_EMAIL = '';   /* 可选：直接填你的有效邮箱，或在「聊天设置 → 自动翻译」里填写，可将 MyMemory 免费额度提到 5 万字符/天 */
+var trProvider = 0, trCache = {}, trMade = {}, trBrowserBad = false, trBrowserSkip = {}, trCooldown = {}, trGen = 0;
+function trEmailVal() {
+  var v = String((typeof settings !== 'undefined' && settings && settings.trEmail) || TR_DEFAULT_EMAIL || '').trim();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v) ? v : '';
+}
+function trUtf8Len(s) {
+  s = String(s || '');
+  if (typeof TextEncoder !== 'undefined') return new TextEncoder().encode(s).length;
+  return unescape(encodeURIComponent(s)).length;
+}
+function trErrMsg(e) {
+  var m = String((e && e.message) || e || '');
+  if (e && e.name === 'AbortError') return '连接超时';
+  if (/Failed to fetch|NetworkError|Load failed/i.test(m)) return '网络无法连接';
+  if (/HTTP 429/i.test(m)) return '请求过多(429)';
+  if (/MYMEMORY WARNING/i.test(m)) return '今日额度已用完';
+  if (/QUERY LENGTH LIMIT/i.test(m)) return '单段超长';
+  if (/PLEASE SELECT TWO DISTINCT/i.test(m)) return '源/目标语言相同';
+  return m || '请求失败';
+}
 function trFetch(url, ms) {
-  var ctl = ('AbortController' in window) ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, ms || 9000);
+  var ctl = ('AbortController' in window) ? new AbortController() : null, to = setTimeout(function () { if (ctl) ctl.abort(); }, ms || 7000);
   return fetch(url, ctl ? { signal: ctl.signal } : {}).then(function (r) { clearTimeout(to); if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); }, function (e) { clearTimeout(to); throw e; });
 }
 var TR_PROVIDERS = [
-  { name: '浏览器自带', run: async function (q, sl, tl) {
-    if (!('Translator' in self) || sl === 'auto') throw new Error('无');
+  { name: '浏览器自带', skipErr: true, run: async function (q, sl, tl) {
+    if (!('Translator' in self) || trBrowserBad) throw new Error('不支持');
+    if (!sl || sl === 'auto' || sl.toLowerCase() === tl.toLowerCase()) throw new Error('语言对不支持');
     function lim(p, ms) { return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error('超时')); }, ms); })]); }   /* 有的浏览器这个接口会一直不返回，必须设超时 */
     var key = sl + '>' + tl, tr = trMade[key];
-    if (trBrowserBad) throw new Error('无');
-    try {
-      if (!tr) {
-        if ((await lim(Translator.availability({ sourceLanguage: sl, targetLanguage: tl }), 2500)) !== 'available') throw new Error('无');
-        tr = trMade[key] = await lim(Translator.create({ sourceLanguage: sl, targetLanguage: tl }), 4000);
-      }
-      return await lim(tr.translate(q), 6000);
-    } catch (e) { trBrowserBad = true; throw e; }
+    if (trBrowserSkip[key]) throw new Error('语言包未就绪');
+    if (!tr) {
+      var av;
+      try { av = await lim(Translator.availability({ sourceLanguage: sl, targetLanguage: tl }), 2500); }
+      catch (e0) { trBrowserBad = true; throw e0; }
+      if (av !== 'available') { trBrowserSkip[key] = true; throw new Error('语言包未就绪'); }
+      try { tr = trMade[key] = await lim(Translator.create({ sourceLanguage: sl, targetLanguage: tl }), 4000); }
+      catch (e1) { trBrowserSkip[key] = true; throw e1; }
+    }
+    try { return await lim(tr.translate(q), 6000); }
+    catch (e2) { trBrowserBad = true; throw e2; }
   } },
-  { name: 'Google', run: async function (q, sl, tl) {
-    var j = await trFetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + encodeURIComponent(sl) + '&tl=' + encodeURIComponent(tl) + '&dt=t&q=' + encodeURIComponent(q));
+  { name: 'Google', coolMs: 180000, run: async function (q, sl, tl) {
+    var j = await trFetch('https://translate.googleapis.com/translate_a/single?client=gtx&sl=' + encodeURIComponent(sl) + '&tl=' + encodeURIComponent(tl) + '&dt=t&q=' + encodeURIComponent(q), 7000);
     var out = (j[0] || []).map(function (x) { return x[0] || ''; }).join('');
-    if (!out) throw new Error('空'); return out;
+    if (!out) throw new Error('返回为空'); return out;
   } },
-  { name: 'MyMemory', run: async function (q, sl, tl) {
-    var j = await trFetch('https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q) + '&langpair=' + encodeURIComponent((sl === 'auto' ? 'autodetect' : sl) + '|' + tl));
+  { name: 'MyMemory', maxBytes: 450, coolMs: 120000, run: async function (q, sl, tl) {
+    if (!sl || sl === 'auto') throw new Error('不支持自动检测语言');
+    if (sl.toLowerCase() === tl.toLowerCase()) throw new Error('源/目标语言相同');
+    var de = trEmailVal();
+    var url = 'https://api.mymemory.translated.net/get?q=' + encodeURIComponent(q) + '&langpair=' + encodeURIComponent(sl + '|' + tl) + (de ? '&de=' + encodeURIComponent(de) : '');
+    var j = await trFetch(url, 8000);
+    if (j && j.responseStatus && Number(j.responseStatus) !== 200) throw new Error(trErrMsg(j.responseDetails || ('HTTP ' + j.responseStatus)));
     var out = j && j.responseData && j.responseData.translatedText;
-    if (!out || /MYMEMORY WARNING|INVALID/i.test(out)) throw new Error('额度或语言不支持'); return out;
+    if (!out || /MYMEMORY WARNING|INVALID|QUERY LENGTH LIMIT|PLEASE SELECT TWO DISTINCT/i.test(out)) throw new Error(trErrMsg(out || '额度或语言不支持'));
+    return out;
   } }
 ];
-/* 把长文切成 ≤450 字一段（按换行/句号），逐段翻译再拼回去 */
-function trChunks(text) {
+/* 把长文切成每段不超过上限的小块（按换行/句号切）；传 maxBytes 时按 UTF-8 字节切分（适配 MyMemory 500 字节上限） */
+function trChunks(text, maxBytes) {
   var parts = String(text).split(/(?<=[\n。！？!?.])/), out = [], cur = '';
-  parts.forEach(function (p) { if ((cur + p).length > 450 && cur) { out.push(cur); cur = ''; } cur += p; while (cur.length > 450) { out.push(cur.slice(0, 450)); cur = cur.slice(450); } });
-  if (cur) out.push(cur); return out;
+  function over(s) { return maxBytes ? trUtf8Len(s) > maxBytes : s.length > 450; }
+  function pushHard(s) {
+    var buf = '';
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      if (buf && over(buf + ch)) { out.push(buf); buf = ''; }
+      buf += ch;
+    }
+    return buf;
+  }
+  parts.forEach(function (p) {
+    if (cur && over(cur + p)) { out.push(cur); cur = ''; }
+    cur += p;
+    if (over(cur)) cur = pushHard(cur);
+  });
+  if (cur) out.push(cur);
+  return out;
 }
-async function freeTranslate(text, from, to) {
+async function freeTranslate(text, from, to, opts) {
+  opts = opts || {};
   var key = (from || 'auto') + '|' + to + '|' + text; if (trCache[key]) return trCache[key];
   var sl = from && from !== 'auto' ? from : ({ zh: 'zh-CN', ja: 'ja', ko: 'ko', ru: 'ru', ar: 'ar', th: 'th', latin: 'en' }[detectScript(text)] || 'auto');
-  var chunks = trChunks(text), lastErr = null;
+  var now = Date.now(), order = [], cooled = [], errs = [];
   for (var k = 0; k < TR_PROVIDERS.length; k++) {
-    var pi = (trProvider + k) % TR_PROVIDERS.length;
-    try {
-      var outs = [];
-      for (var c = 0; c < chunks.length; c++) { var o1 = await TR_PROVIDERS[pi].run(chunks[c], pi === 1 ? (from && from !== 'auto' ? sl : 'auto') : sl, to); if (/\n$/.test(chunks[c]) && !/\n$/.test(o1)) o1 += '\n'; outs.push(o1); }
-      trProvider = pi; var res = outs.join('').trim(); if (!res) throw new Error('空');
-      return (trCache[key] = res);
-    } catch (e) { lastErr = e; }
+    var idx = (trProvider + k) % TR_PROVIDERS.length;
+    if (!opts.force && trCooldown[idx] && now < trCooldown[idx]) cooled.push(idx);
+    else order.push(idx);
   }
-  throw lastErr || new Error('翻译失败');
+  if (!order.length) order = cooled;   /* 全都在冷却中时仍兜底试一遍，避免彻底罢工 */
+  for (var i = 0; i < order.length; i++) {
+    var pi = order[i], prov = TR_PROVIDERS[pi];
+    try {
+      var chunks = trChunks(text, prov.maxBytes || 0), outs = [];
+      for (var c = 0; c < chunks.length; c++) {
+        var csl = pi === 1 ? (from && from !== 'auto' ? sl : 'auto') : sl;
+        var o1 = await prov.run(chunks[c], csl, to);
+        if (/\n$/.test(chunks[c]) && !/\n$/.test(o1)) o1 += '\n';
+        outs.push(o1);
+      }
+      trProvider = pi; delete trCooldown[pi];
+      var res = outs.join('').trim(); if (!res) throw new Error('返回为空');
+      return (trCache[key] = res);
+    } catch (e) {
+      var em = trErrMsg(e);
+      if (prov.coolMs && /超时|无法连接|429|额度/.test(em)) trCooldown[pi] = Date.now() + prov.coolMs;
+      if (!prov.skipErr) errs.push(prov.name + ':' + em);
+    }
+  }
+  throw new Error(errs.length ? errs.join(' / ') : '翻译服务不可用');
 }
 /* 多语混写翻译：
  * ① 翻成中文且句中混有中文 + 外语（不含假名）时：把每段外语（英/法/德/西/越等拉丁语系、韩、俄、阿、泰）单独拆出来翻成中文，中文原样保留；
  *    如果含日文假名（日语大量共用汉字），整句交给日语→中文翻译更自然。
  * ② 翻成其它语言（如中文/混写 → 英/日/韩/法…）时：如果句中含中文且不含假名，强制用 zh-CN 作为源语言整句翻译，避免混入外语后被误判成目标语言而跳过。 */
 var RE_FOREIGN_SEG = /([A-Za-z\u00C0-\u024F\u1E00-\u1EFF][A-Za-z\u00C0-\u024F\u1E00-\u1EFF0-9 ,.'’!?;:"“”\-]*|[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F][\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F0-9 ,.!?~\-]*|[\u0400-\u04FF][\u0400-\u04FF0-9 ,.!?\-]*|[\u0600-\u06FF][\u0600-\u06FF0-9 ,.!?،؟\-]*|[\u0E00-\u0E7F][\u0E00-\u0E7F0-9 ,.!?\-]*)/;
-async function trMixed(text, cfg) {
-  var src = String(text || ''), c = scriptCounts(src), toSc = trScript(cfg.to);
+async function trMixed(text, cfg, force) {
+  var src = String(text || ''), c = scriptCounts(src), toSc = trScript(cfg.to), opts = force ? { force: true } : undefined;
   if (toSc === 'zh') {
-    if (c.kana > 0) return freeTranslate(src, (cfg.from && cfg.from !== 'auto') ? cfg.from : 'ja', cfg.to);
+    if (c.kana > 0) return freeTranslate(src, (cfg.from && cfg.from !== 'auto') ? cfg.from : 'ja', cfg.to, opts);
     var hasForeign = c.hasLatinWord || c.ko > 0 || c.ru > 0 || c.ar > 0 || c.th > 0;
     if (c.zh > 0 && hasForeign) {
       var parts = src.split(RE_FOREIGN_SEG), out = '';
@@ -1908,30 +1972,34 @@ async function trMixed(text, cfg) {
           else if (pc.ar > 0) segFrom = 'ar';
           else if (pc.th > 0) segFrom = 'th';
           else if (pc.hasLatinWord) segFrom = (cfg.from && cfg.from !== 'auto' && trScript(cfg.from) === 'latin') ? cfg.from : 'auto';
-          if (segFrom && body) out += (await freeTranslate(body, segFrom, cfg.to)) + tail;
+          if (segFrom && body) out += (await freeTranslate(body, segFrom, cfg.to, opts)) + tail;
           else out += p;
         } else out += p;
       }
       return out;
     }
-    return freeTranslate(src, cfg.from, cfg.to);
+    return freeTranslate(src, cfg.from, cfg.to, opts);
   }
   var fromLang = cfg.from;
   if ((!fromLang || fromLang === 'auto') && c.zh > 0 && c.kana === 0) fromLang = 'zh-CN';
-  return freeTranslate(src, fromLang, cfg.to);
+  return freeTranslate(src, fromLang, cfg.to, opts);
 }
 var trChain = Promise.resolve();
 function queueTranslate(m, host, foot, cfg) {
-  trChain = trChain.then(function () { return translateMsg(m, host, foot, cfg); }).then(function () { return sleep(120); });
+  var gen = trGen;
+  trChain = trChain.then(function () {
+    if (gen !== trGen || (host && host.isConnected === false)) return;
+    return translateMsg(m, host, foot, cfg);
+  }).then(function () { if (gen === trGen) return sleep(120); });
 }
 function trSame(a, b) { var n = function (x) { return String(x || '').replace(/[\s\u3000，。,.!！?？、…~～"“”'‘’《》「」『』（）()\-—:：;；]/g, '').toLowerCase(); }; return n(a) === n(b); }
 function trSourceText(m) {
   return (m && m.type === 'voice' && m.role === 'assistant') ? stripVoiceTags(m.content) : String((m && m.content) || '');
 }
-async function translateMsg(m, host, foot, cfg, el) {
+async function translateMsg(m, host, foot, cfg, el, force) {
   var src = trSourceText(m);
   try {
-    var res = await trMixed(src, cfg);
+    var res = await trMixed(src, cfg, force);
     if (trSame(res, src)) {   /* 译文和原文一样：不显示，也记下来别再翻（v:3 以后的记录才算数，旧版本误记的会重新翻一次） */
       if (el) el.remove();
       try { var f0 = await dbGet('messages', m.id); if (f0 && f0.content === m.content) { f0.meta = f0.meta || {}; f0.meta.tr = { to: cfg.to, src: src, text: res, same: true, v: 3 }; await dbPut('messages', f0); m.meta = f0.meta; } } catch (e0) {}
@@ -1943,9 +2011,11 @@ async function translateMsg(m, host, foot, cfg, el) {
     if (fresh && fresh.content === m.content) { fresh.meta = fresh.meta || {}; fresh.meta.tr = { to: cfg.to, src: src, text: res, v: 3 }; await dbPut('messages', fresh); m.meta = fresh.meta; }
     pinScroll();
   } catch (e) {
+    if (typeof console !== 'undefined' && console.warn) console.warn('[自动翻译失败]', e);
     if (!el) { el = h('div', { class: 'trans err' }); host.insertBefore(el, foot && foot.parentNode === host ? foot : null); }
-    el.className = 'trans err'; el.textContent = '翻译失败，点这里重试';
-    el.onclick = function (ev) { ev.stopPropagation(); el.className = 'trans loading'; el.textContent = '翻译中…'; el.onclick = null; translateMsg(m, host, foot, cfg, el); };
+    var reason = String((e && e.message) || '').slice(0, 48);
+    el.className = 'trans err'; el.textContent = '翻译失败' + (reason ? '（' + reason + '）' : '') + '，点这里重试';
+    el.onclick = function (ev) { ev.stopPropagation(); trCooldown = {}; el.className = 'trans loading'; el.textContent = '翻译中…'; el.onclick = null; translateMsg(m, host, foot, cfg, el, true); };
   }
 }
 function effectiveTrCfg(m, cfg) {
@@ -2065,6 +2135,7 @@ async function loadMore() {
   renderPage(page, true);
 }
 async function reloadChat() {
+  trGen++;
   $('msgs').innerHTML = ''; oldest = null; lastShownTs = 0;
   renderPage(await pageMessages(cur.id, null, PAGE), false); scrollBottom();
 }
@@ -4181,12 +4252,19 @@ onShow['s-chatset'] = function () {
   var meToField = field('我发的消息翻译成', langSel(['same', '跟随上面（同向翻译）'], tcfg.meTo || 'same', function (v) { tcfg.meTo = v; saveTr(); }));
   meToField.hidden = !tcfg.me;
   var meSw = switchEl(!!tcfg.me, function (v) { tcfg.me = v; meToField.hidden = !v; saveTr(); });
+  var trEmailIn = h('input', { type: 'email', placeholder: '选填：填有效邮箱可将 MyMemory 提到 5 万字符/天', value: settings.trEmail || '' });
+  trEmailIn.addEventListener('change', async function () {
+    var v = trEmailIn.value.trim();
+    if (v && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v)) { toast('邮箱格式不对，未保存'); return; }
+    settings.trEmail = v; trCooldown = {}; await saveSettings(); toast(v ? '已保存 MyMemory 提额邮箱' : '已清除提额邮箱');
+  });
   body.appendChild(h('div', { class: 'glass' }, h('h4', { text: '自动翻译（不走你的 AI 请求）' }),
     h('div', { class: 'field inline' }, h('label', { text: '开启' }), trSw.el),
     field('对方说的语言', langSel(['auto', '自动识别'], tcfg.from || 'auto', function (v) { tcfg.from = v; saveTr(); })),
     field('对方消息翻译成', langSel(null, tcfg.to || 'zh-CN', function (v) { tcfg.to = v; saveTr(); })),
     h('div', { class: 'field inline' }, h('label', { text: '同时翻译我发的消息' }), meSw.el),
     meToField,
+    field('MyMemory 提额邮箱（全局生效）', trEmailIn, '挂上你自己的有效邮箱（de 参数）后，MyMemory 免费额度会从 5000 字符/天提高到 50000 字符/天'),
     h('div', { class: 'bt-hint', text: '开启「同时翻译我发的消息」后：选「跟随上面」= 同向翻译（你发的外语或混写也翻成同一种语言）；单独选另一种语言（如对方译成中文、自己译成 English）= 双向翻译。用浏览器自带翻译 / Google / MyMemory 免费翻译；译文存在本地，不会重复请求。' })));
   var fsv = h('span', { class: 'val', text: (cur.chatFontSize || 15) + 'px' });
   var fr = h('input', { type: 'range', min: '12', max: '22', step: '1', value: String(cur.chatFontSize || 15) });
