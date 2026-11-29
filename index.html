@@ -19,9 +19,8 @@
 
   <section class="screen active" id="s-home">
     <div class="scroll home">
-      <!-- 顶部：左=大时钟(北京时间)，右=日期/农历/天气（点天气可换城市）。大小位置见上面 CSS 的「桌面可调参数」 -->
-      <div class="hm-top"><div class="hm-clock" id="home-time"></div><div class="hm-date"><div id="home-date"></div><div id="home-lunar"></div><div id="home-weather" class="hm-wx"></div></div></div>
-      <div class="hm-week" id="home-week"></div>
+      <!-- 顶部：圆角长方形照片区（点击上传 / 更换 / 移除照片）。高度和圆角见 style.css 的「桌面可调参数」 -->
+      <button type="button" class="hm-photo" id="home-photo" aria-label="顶部照片小组件">＋</button>
       <div class="app-grid" id="app-grid"></div>
     </div>
     <div id="home-edit" hidden><button type="button" id="home-reset">重置排列</button><button type="button" id="home-done">完成</button></div>
@@ -175,6 +174,5 @@
 <div id="sheet" hidden><div class="panel" id="sheet-panel"></div></div>
 <div id="toast"></div>
 <script src="app.js"></script>
-<script src="privacy.js"></script>
 </body>
 </html>

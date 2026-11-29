@@ -13,20 +13,14 @@
  * 改完保存、刷新页面即可看到效果。
  * ===================================================================== */
 :root {
-  /* —— 顶部：时钟 + 日期 + 天气 —— */
+  /* —— 顶部：圆角长方形照片区 —— */
   --home-top:10px;       /* 整个桌面内容离屏幕顶部的距离（越大整体越往下） */
   --home-side:20px;      /* 桌面内容左右边距 */
-  --clock-size:68px;     /* 大时钟字号 */
-  --clock-y:40px;         /* 时钟+日期整体 上下微调 */
-  --date-size:15px;      /* 日期/农历/天气 字号 */
-  --clock-gap:5px;      /* 时钟区 与 下面一周胶囊 的间距 */
-  /* —— 一周日期胶囊 —— */
-  --week-x:0px;          /* 胶囊整体 左右微调 */
-  --week-y:35px;          /* 胶囊整体 上下微调 */
-  --week-gap:5px;        /* 每格之间的间距 */
-  --week-radius:20px;    /* 每格圆角 */
-  --week-num-size:21px;  /* 日期数字字号 */
-  --week-bottom:26px;    /* 胶囊 与 下面图标区 的间距 */
+  --photo-y:16px;        /* 顶部照片区 上下微调 */
+  --photo-h:185px;       /* 顶部照片区高度（紧凑可改 155px，偏高可改 215px） */
+  --photo-radius:24px;   /* 顶部照片区圆角 */
+  --photo-bottom:26px;   /* 顶部照片区 与 下面图标区 的间距 */
+  --photo-shadow:0 10px 28px rgba(0,0,0,.18); /* 顶部照片区阴影，改成 none 去掉 */
   /* —— 图标网格（桌面上的 App 图标） —— */
   --grid-x:0px;          /* 整个图标区 左右微调 */
   --grid-y:20px;          /* 整个图标区 上下微调 */
@@ -146,7 +140,7 @@ button { cursor:pointer; }
 .bubble.sticker { padding:0; background:transparent !important; border:0 !important; box-shadow:none !important; }
 .bubble.sticker img { max-width:110px; max-height:110px; min-width:64px; min-height:64px; width:auto; height:auto; border-radius:8px; object-fit:contain; display:block; }   /* min：还没加载出来时先占好位置，加载完不会突然撑高 */
 .bubble.sticker .alt { color:var(--sub); font-size:13px; padding:6px 8px; }
-.bubble.transfer { background:#e9a23b !important; color:#2b1b00 !important; border:0 !important; min-width:170px; }
+.bubble.transfer { background:#e9a23b; color:#2b1b00; border:0; min-width:170px; }
 .bubble.transfer b { font-size:18px; display:block; }
 .bubble.offline { max-width:92%; font-size:14.5px; line-height:1.85; letter-spacing:.2px; }
 #fab button.on { background:color-mix(in srgb, var(--accent) 55%, transparent); color:#fff; }
@@ -308,26 +302,18 @@ button { cursor:pointer; }
 /* 桌面 */
 #s-home { background:radial-gradient(120% 60% at 50% 0%, color-mix(in srgb, var(--accent) 14%, var(--bg)) 0%, var(--bg) 70%); }
 .home { padding:calc(var(--home-top) + env(safe-area-inset-top)) var(--home-side) calc(130px + env(safe-area-inset-bottom)); }
-.hm-top {
-  display:flex;
-  justify-content:space-between;
-  align-items:flex-start;
-  margin-bottom:var(--clock-gap);
-  position:relative;
-  top:var(--clock-y);
-}
-.hm-clock { position:relative; left:var(--hm-clock-dx,0px); top:var(--hm-clock-dy,0px); font-size:var(--clock-size); font-weight:600; letter-spacing:-1px; line-height:1; color:var(--hm-clock-color, color-mix(in srgb, var(--ink) 70%, transparent)); font-variant-numeric:tabular-nums; }
-.hm-date { text-align:right; font-size:var(--date-size); line-height:1.9; color:var(--hm-date-color, color-mix(in srgb, var(--ink) 60%, transparent)); padding-top:6px; }
-#home-date, #home-lunar { position:relative; left:var(--hm-date-dx,0px); top:var(--hm-date-dy,0px); }
-#home-weather { position:relative; left:var(--hm-wx-dx,0px); top:var(--hm-wx-dy,0px); color:var(--hm-wx-color, inherit); }
-#s-home[data-cl=v] .hm-top { flex-direction:column; align-items:flex-start; }
-#s-home[data-cl=v] .hm-date { text-align:left; padding-top:4px; }
 #s-home { text-shadow:0 1px 3px rgba(0,0,0,.16); }
-.hm-week { display:flex; gap:var(--week-gap); margin-bottom:var(--week-bottom); position:relative; left:var(--week-x); top:var(--week-y); }
-.hm-week .d { flex:1; text-align:center; padding:9px 0 10px; border-radius:var(--week-radius); background:color-mix(in srgb, var(--card) 50%, transparent); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); }
-.hm-week .d b { display:block; font-size:var(--week-num-size); font-weight:500; }
-.hm-week .d span { display:block; font-size:11px; color:var(--sub); margin-top:2px; }
-.hm-week .d.today { background:color-mix(in srgb, var(--card) 78%, transparent); box-shadow:0 4px 14px rgba(0,0,0,.12); padding-bottom:22px; }
+.hm-photo {
+  width:100%; height:var(--photo-h); border-radius:var(--photo-radius);
+  margin-top:var(--photo-y); margin-bottom:var(--photo-bottom);
+  overflow:hidden; border:0; padding:0; position:relative;
+  box-shadow:var(--photo-shadow);
+  background:color-mix(in srgb, var(--card) 58%, transparent) center/cover no-repeat;
+  backdrop-filter:blur(12px) saturate(1.4); -webkit-backdrop-filter:blur(12px) saturate(1.4);
+  display:flex; align-items:center; justify-content:center;
+  color:var(--sub); font-size:34px;
+}
+.hm-photo:active { transform:scale(.985); }
 .wdg { grid-column:span var(--wdg-cols); grid-row:span var(--wdg-rows); aspect-ratio:var(--wdg-ratio); border-radius:var(--wdg-radius); overflow:hidden; border:0; padding:0; position:relative; box-shadow:var(--wdg-shadow);
   background:color-mix(in srgb, var(--card) 60%, transparent) center/cover no-repeat; display:flex; align-items:center; justify-content:center; color:var(--sub); font-size:34px; }
 .wdg:active { transform:scale(.98); }
@@ -371,8 +357,7 @@ button { cursor:pointer; }
 .app .tile svg { width:var(--icon-glyph-size); height:var(--icon-glyph-size); fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
 .app span { font-size:var(--icon-label-size); }
 
-/* 桌面：天气、编辑排列模式 */
-.hm-wx { cursor:pointer; }
+/* 桌面：编辑排列模式 */
 #s-home .app, #s-home .wdg { -webkit-touch-callout:none; -webkit-user-select:none; user-select:none; }
 .app .tile img { pointer-events:none; -webkit-user-drag:none; }
 #s-home.editing .app:not(.slot), #s-home.editing .wdg { animation:wiggle .26s ease-in-out infinite alternate; }
@@ -523,12 +508,11 @@ mark { background:color-mix(in srgb, var(--accent) 30%, transparent); color:inhe
 .imp-n { flex:1; }
 .imp-c { color:var(--sub); font-size:12.5px; }
 #bk-body .btn-row { flex-direction:column; } #bk-body .btn-row .btn { width:100%; }
-/* 小组件 / 日期椭圆 / 底栏：磨砂 + 细白色内描边 + 顶部高光（只加质感，不动你调的尺寸/圆角/阴影） */
-.hm-week .d, .wdg, .dock { position:relative; }
-.hm-week .d::after, .wdg::after, .dock::after { content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+/* 顶部照片区 / 小组件 / 底栏：磨砂 + 细白色内描边 + 顶部高光（只加质感，不动你调的尺寸/圆角/阴影） */
+.hm-photo, .wdg, .dock { position:relative; }
+.hm-photo::after, .wdg::after, .dock::after { content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
   background:linear-gradient(160deg, rgba(255,255,255,.34) 0%, rgba(255,255,255,.06) 40%, rgba(255,255,255,0) 62%);
   box-shadow:inset 0 0 0 1px rgba(255,255,255,.5), inset 0 1.5px 1px rgba(255,255,255,.7); }
-.hm-week .d { backdrop-filter:blur(14px) saturate(1.5); -webkit-backdrop-filter:blur(14px) saturate(1.5); }
 .wdg { backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); }
 .widget { box-shadow:var(--shadow), inset 0 0 0 1px rgba(255,255,255,.45), inset 0 1.5px 1px rgba(255,255,255,.6); }
 
@@ -746,7 +730,7 @@ input, textarea, [contenteditable], #errpop .e-body, .selectable { -webkit-user-
 
 .bubble.transfer { display:flex; flex-direction:column; gap:2px; min-width:170px; }
 .bubble.transfer small { opacity:.65; font-size:11px; margin-top:4px; border-top:1px solid rgba(0,0,0,.12); padding-top:4px; }
-.bubble.transfer.done { background:#d9c9a8 !important; color:#2b1b00 !important; opacity:.85; }
+.bubble.transfer.done { background:#d9c9a8; opacity:.85; }
 .pd-card { text-align:center; padding:22px 16px !important; }
 .pd-big { font-size:24px; font-weight:700; color:var(--accent); }
 .pd-sub { margin-top:6px; color:var(--sub); font-size:13px; }

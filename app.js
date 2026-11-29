@@ -1274,74 +1274,38 @@ function appIcon(d) {
   var svg = document.createElementNS(SVGNS, 'svg'); svg.setAttribute('viewBox', '0 0 24 24');
   var p = document.createElementNS(SVGNS, 'path'); p.setAttribute('d', d); svg.appendChild(p); return svg;
 }
-/* ---- 时钟：固定用北京时间（Asia/Shanghai），不受手机时区设置影响 ---- */
-function bjNow() { return new Date(new Date().toLocaleString('en-US', { timeZone: 'Asia/Shanghai' })); }
-var lastDateKey = '';
-function renderClock() {
-  var n = bjNow(), pad = function (x) { return (x < 10 ? '0' : '') + x; };
-  $('home-time').textContent = pad(n.getHours()) + ':' + pad(n.getMinutes());
-  var key = n.toDateString(); if (key === lastDateKey) return; lastDateKey = key;
-  var per = n.getHours() < 5 ? '凌晨' : n.getHours() < 12 ? '上午' : n.getHours() < 18 ? '下午' : '晚上';
-  $('home-date').textContent = (n.getMonth() + 1) + '月' + n.getDate() + '日 ' + '周' + '日一二三四五六'.charAt(n.getDay()) + ' ' + per;
-  var lunar = '';
-  try {
-    var pp = new Intl.DateTimeFormat('zh-CN-u-ca-chinese', { month: 'long', day: 'numeric' }).formatToParts(n), mo = '', dd = 0;
-    pp.forEach(function (x) { if (x.type === 'month') mo = x.value; if (x.type === 'day') dd = Number(x.value); });
-    var CN = ['', '初一', '初二', '初三', '初四', '初五', '初六', '初七', '初八', '初九', '初十', '十一', '十二', '十三', '十四', '十五', '十六', '十七', '十八', '十九', '二十', '廿一', '廿二', '廿三', '廿四', '廿五', '廿六', '廿七', '廿八', '廿九', '三十'];
-    lunar = mo + (CN[dd] || '');
-  } catch (e) {}
-  $('home-lunar').textContent = lunar;
-  var wk = $('home-week'); wk.innerHTML = '';
-  var mon = new Date(n); mon.setDate(n.getDate() - ((n.getDay() + 6) % 7));
-  for (var k = 0; k < 7; k++) {
-    var d = new Date(mon); d.setDate(mon.getDate() + k);
-    wk.appendChild(h('div', { class: 'd' + (d.toDateString() === n.toDateString() ? ' today' : '') }, h('b', { text: String(d.getDate()) }), h('span', { text: '周' + '一二三四五六日'.charAt(k) })));
-  }
+/* ---- 顶部圆角长方形照片区：点击上传 / 更换 / 移除，存本地数据库 ---- */
+function renderHomePhoto() {
+  var el = $('home-photo');
+  if (!el) return;
+  dbGet('settings', 'homeTopPhoto').then(function (r) {
+    if (r && r.data) {
+      el.textContent = '';
+      el.style.backgroundImage = 'url(' + r.data + ')';
+    } else {
+      el.textContent = '＋';
+      el.style.backgroundImage = '';
+    }
+  });
 }
-
-/* ---- 天气：Open-Meteo（免费、不用 Key）。默认城市在下面改；也可以在桌面点天气文字换城市/用定位 ---- */
-var WEATHER_DEFAULT = { city: '北京', lat: 39.9042, lon: 116.4074 };
-function wxInfo(c) {
-  if (c === 0) return ['晴', '☀️']; if (c <= 2) return ['多云', '⛅']; if (c === 3) return ['阴', '☁️'];
-  if (c === 45 || c === 48) return ['雾', '🌫️']; if (c >= 51 && c <= 57) return ['毛毛雨', '🌦️'];
-  if (c >= 61 && c <= 65) return ['雨', '🌧️']; if (c === 66 || c === 67) return ['冻雨', '🌧️'];
-  if (c >= 71 && c <= 77) return ['雪', '❄️']; if (c >= 80 && c <= 82) return ['阵雨', '🌦️'];
-  if (c === 85 || c === 86) return ['阵雪', '🌨️']; if (c >= 95) return ['雷雨', '⛈️'];
-  return ['未知', '🌡️'];
-}
-async function renderWeather() {
-  var el = $('home-weather'), w = settings.weather || WEATHER_DEFAULT, key = w.lat + ',' + w.lon, cache = null;
-  try { cache = JSON.parse(localStorage.getItem('wx-cache') || 'null'); } catch (e) {}
-  if (cache && cache.key !== key) cache = null;
-  function show(c) { var i = wxInfo(c.code); el.textContent = i[1] + ' ' + i[0] + ' ' + c.temp + '° ' + w.city; }
-  if (cache) { show(cache); if (Date.now() - cache.t < 20 * 60000) return; } else el.textContent = w.city + ' 天气加载中…';
-  try {
-    var r = await fetch('https://api.open-meteo.com/v1/forecast?latitude=' + w.lat + '&longitude=' + w.lon + '&current=temperature_2m,weather_code&timezone=Asia%2FShanghai');
-    if (!r.ok) throw new Error(r.status);
-    var j = await r.json(), c = { key: key, t: Date.now(), temp: Math.round(j.current.temperature_2m), code: j.current.weather_code };
-    try { localStorage.setItem('wx-cache', JSON.stringify(c)); } catch (e) {}
-    show(c);
-  } catch (e) { if (!cache) el.textContent = w.city + ' 天气获取失败，点这里重试'; }
-}
-function weatherSheet() {
-  var inp = h('input', { type: 'text', placeholder: '输入城市名，如 上海 / 成都 / Tokyo', style: 'width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);margin-bottom:10px' });
-  async function setW(w) { settings.weather = w; await saveSettings(); try { localStorage.removeItem('wx-cache'); } catch (e) {} closeSheet(); renderWeather(); }
-  openSheet([h('h3', { text: '天气城市（当前：' + (settings.weather || WEATHER_DEFAULT).city + '）' }), inp, h('div', { class: 'btn-row' },
-    h('button', { class: 'btn primary', text: '搜索并使用', onclick: async function () {
-      var v = inp.value.trim(); if (!v) { toast('先输入城市名'); return; }
-      try {
-        var r = await fetch('https://geocoding-api.open-meteo.com/v1/search?name=' + encodeURIComponent(v) + '&count=1&language=zh'), j = await r.json();
-        if (!j.results || !j.results.length) { toast('没找到这个城市'); return; }
-        setW({ city: j.results[0].name, lat: j.results[0].latitude, lon: j.results[0].longitude });
-      } catch (e) { toast('搜索失败：' + e.message); }
-    } }),
-    h('button', { class: 'btn', text: '用当前定位', onclick: function () {
-      if (!navigator.geolocation) { toast('这个浏览器不支持定位'); return; }
-      navigator.geolocation.getCurrentPosition(function (p) { setW({ city: '当前位置', lat: Number(p.coords.latitude.toFixed(3)), lon: Number(p.coords.longitude.toFixed(3)) }); }, function () { toast('定位失败：请允许定位权限，或直接输入城市'); }, { timeout: 8000 });
-    } }),
-    h('button', { class: 'btn', text: '取消', onclick: closeSheet }))]);
-}
-$('home-weather').onclick = weatherSheet;
+(function () {
+  var el = $('home-photo');
+  if (!el) return;
+  el.onclick = async function () {
+    var has = await dbGet('settings', 'homeTopPhoto');
+    var pick = function () {
+      pickImage(1200, 0.85, async function (d) {
+        await dbPut('settings', { key: 'homeTopPhoto', data: d });
+        renderHomePhoto();
+      });
+    };
+    if (!has || !has.data) pick();
+    else menuSheet('顶部照片小组件', [
+      ['更换照片', pick],
+      ['移除照片', async function () { await dbDel('settings', 'homeTopPhoto'); renderHomePhoto(); }]
+    ]);
+  };
+})();
 
 /* ---- 桌面图标 ---- */
 var DOCK_NAMES = ['聊天', '记忆', '世界书', '表情包'];
@@ -1383,7 +1347,7 @@ function resolveLayout() {
 }
 async function renderHome() {
   editMode = false; $('s-home').classList.remove('editing'); $('home-edit').hidden = true;
-  renderClock(); renderWeather();
+  renderHomePhoto();
   var grid = $('app-grid'), dock = $('dock'); grid.innerHTML = ''; dock.innerHTML = '';
   var byName = {}; APPS.forEach(function (a) { byName[a.name] = a; });
   var L = resolveLayout();
@@ -1500,8 +1464,6 @@ $('s-home').addEventListener('click', function (e) {
 $('s-home').addEventListener('contextmenu', function (e) { e.preventDefault(); });
 $('home-done').onclick = function () { setEdit(false); };
 $('home-reset').onclick = async function () { setEdit(false, true); settings.homeLayout = null; await saveSettings(); renderHome(); toast('已恢复默认排列'); };
-setInterval(function () { if ($('s-home').classList.contains('active')) renderClock(); }, 1000);
-setInterval(function () { if ($('s-home').classList.contains('active')) renderWeather(); }, 20 * 60000);
 
 /* ---------- 角色列表 ---------- */
 var chars = [], cur = null; // cur = 当前聊天的角色
@@ -4237,10 +4199,6 @@ function applyTheme() {
   if (t && t.vars) {
     css += ':root{' + Object.keys(t.vars).map(function (k) { return '--' + k + ':' + t.vars[k] + ';'; }).join('') + '}\n';
   }
-    css += ':root{--hm-clock-dy:' + (Number(settings.clockDy) || 0) + 'px;--hm-date-dy:' + (Number(settings.dateDy) || 0) + 'px;--hm-wx-dy:' + (Number(settings.wxDy) || 0) + 'px;' +
-    '--hm-clock-dx:' + (Number(settings.clockDx) || 0) + 'px;--hm-date-dx:' + (Number(settings.dateDx) || 0) + 'px;--hm-wx-dx:' + (Number(settings.wxDx) || 0) + 'px;' +
-    (settings.clockColor ? '--hm-clock-color:' + settings.clockColor + ';' : '') + (settings.dateColor ? '--hm-date-color:' + settings.dateColor + ';' : '') + (settings.wxColor ? '--hm-wx-color:' + settings.wxColor + ';' : '') + '}\n';
-  try { $('s-home').setAttribute('data-cl', settings.clockLayout === 'v' ? 'v' : 'h'); } catch (e) {}
   var wpSrc = homeBgFile || settings.homeBg;   /* 桌面壁纸：想改填充方式，改下面的 background-size / background-position */
   if (wpSrc) css += '#s-home{background-image:url("' + String(wpSrc).replace(/"/g, '%22') + '");background-size:cover;background-position:center}\n';
   var fsrc = settings.fontData || settings.fontUrl;
@@ -4305,47 +4263,6 @@ onShow['s-beauty'] = function () {
     grid.appendChild(c);
   });
   body.appendChild(h('div', { class: 'glass' }, h('h4', { text: '默认方案' }), grid));
-  var clk = h('div', { class: 'glass' }, h('h4', { text: '桌面时钟 / 文字' }));
-  var lay = h('div', { class: 'seg' });
-  [['h', '横排（时钟左、日期右）'], ['v', '竖排（上下叠放）']].forEach(function (o) {
-    lay.appendChild(h('button', { type: 'button', class: 'seg-b' + ((settings.clockLayout || 'h') === o[0] ? ' on' : ''), text: o[1], onclick: async function () { settings.clockLayout = o[0]; await saveSettings(); applyTheme(); onShow['s-beauty'](); } }));
-  });
-  clk.appendChild(field('排版', lay));
-  function colorRow(label, key) {
-    var row = h('div', { class: 'swatches' }), cur = settings[key] || '';
-    [['', '默认'], ['#ffffff', '白'], ['#000000', '黑']].forEach(function (o) {
-      row.appendChild(h('button', { type: 'button', class: 'swb' + (cur === o[0] ? ' on' : ''), text: o[1], onclick: async function () { settings[key] = o[0]; await saveSettings(); applyTheme(); onShow['s-beauty'](); } }));
-    });
-    var ci = h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(cur) ? cur : '#888888' });
-    ci.addEventListener('change', async function () { settings[key] = ci.value; await saveSettings(); applyTheme(); onShow['s-beauty'](); });
-    row.appendChild(h('label', { class: 'swb' + (cur && ['#ffffff', '#000000'].indexOf(cur.toLowerCase()) < 0 ? ' on' : '') }, '自定义', ci));
-    return field(label, row);
-  }
-  function dyRow(label, key) {
-    var v = h('span', { class: 'val', text: (Number(settings[key]) || 0) + 'px' });
-    var r = h('input', { type: 'range', min: '-60', max: '160', step: '1', value: String(Number(settings[key]) || 0) });
-    r.addEventListener('input', function () { settings[key] = Number(r.value); v.textContent = r.value + 'px'; applyTheme(); });
-    r.addEventListener('change', function () { saveSettings(); });
-    return field(label, h('div', { class: 'rng' }, r, v));
-  }
-    function dxRow(label, key) {
-    var v = h('span', { class: 'val', text: (Number(settings[key]) || 0) + 'px' });
-    var r = h('input', { type: 'range', min: '-200', max: '200', step: '1', value: String(Number(settings[key]) || 0) });
-    r.addEventListener('input', function () {
-      settings[key] = Number(r.value);
-      v.textContent = r.value + 'px';
-      applyTheme();
-    });
-    r.addEventListener('change', function () { saveSettings(); });
-    return field(label, h('div', { class: 'rng' }, r, v));
-  }
-  clk.appendChild(colorRow('时钟颜色', 'clockColor')); clk.appendChild(colorRow('日期颜色', 'dateColor')); clk.appendChild(colorRow('天气颜色', 'wxColor'));
-  clk.appendChild(dyRow('时钟 上下位置', 'clockDy')); clk.appendChild(dyRow('日期 上下位置', 'dateDy')); clk.appendChild(dyRow('天气 上下位置', 'wxDy'));
-  clk.appendChild(dxRow('时钟 左右位置', 'clockDx'));
-  clk.appendChild(dxRow('日期 左右位置', 'dateDx'));
-  clk.appendChild(dxRow('天气 左右位置', 'wxDx'));
-  clk.appendChild(h('div', { class: 'bt-hint', text: '三处的颜色、上下及左右位置各自独立，互不影响；桌面文字自带一层很淡的投影，换什么壁纸都看得清。' }));
-  body.appendChild(clk);
   var wpSrc = homeBgFile || settings.homeBg;
   var wp = h('div', { class: 'bg-prev', text: wpSrc ? '' : '未设置桌面壁纸' });
   if (wpSrc) wp.style.backgroundImage = 'url("' + wpSrc.replace(/"/g, '%22') + '")';
