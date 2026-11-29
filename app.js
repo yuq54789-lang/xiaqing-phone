@@ -3997,20 +3997,31 @@ onShow['s-char'] = async function () {
     h('div', { class: 'hint', text: '只针对这个角色。导出的文件可以导入到同一个角色，或换设备后导回来。' })));
   body.appendChild(h('div', { class: 'btn-row' }, h('button', { class: 'btn danger', text: '删除这个角色', onclick: function () {
     confirmSheet('删除「' + c.name + '」及其全部聊天和记忆？', '删除', async function () {
-      try { await dbDel('playlists', 'pl-' + c.id); } catch (e) {} if (mu.together === c.id) muUnbind();
-      var all = await pageMessages(c.id, null, 1e9), moAll = await dbAll('moments'), tx = db.transaction(['messages', 'memories', 'characters', 'moments'], 'readwrite');
-      all.forEach(function (m) { tx.objectStore('messages').delete(m.id); });
-      (await dbByIndex('memories', 'byChar', c.id)).forEach(function (m) { tx.objectStore('memories').delete(m.id); });
-      moAll.forEach(function (m) {   /* TA 发的动态删掉；TA 在别人动态下的赞和评论也拿掉 */
-        if (m.authorId === c.id) { tx.objectStore('moments').delete(m.id); return; }
-        var n1 = (m.likes || []).length, n2 = (m.comments || []).length;
-        m.likes = (m.likes || []).filter(function (x) { return x !== c.id; });
-        m.comments = (m.comments || []).filter(function (x) { return x.authorId !== c.id; });
-        if (m.likes.length !== n1 || m.comments.length !== n2) { m.seen = {}; tx.objectStore('moments').put(m); }
-      });
-      tx.objectStore('characters').delete(c.id);
-      await new Promise(function (r) { tx.oncomplete = r; });
-      editing = null; nav = ['s-home', 's-list']; activate('s-list'); syncHist(); iosAlert('已删除', '角色已删除');
+      try {
+        try { await dbDel('playlists', 'pl-' + c.id); } catch (e) {}
+        if (mu.together === c.id) muUnbind();
+        var all = await pageMessages(c.id, null, 1e9);
+        var mems = await dbByIndex('memories', 'byChar', c.id);
+        var moAll = await dbAll('moments');
+        dbDirty = true;
+        var tx = db.transaction(['messages', 'memories', 'characters', 'moments'], 'readwrite');
+        all.forEach(function (m) { tx.objectStore('messages').delete(m.id); });
+        mems.forEach(function (m) { tx.objectStore('memories').delete(m.id); });
+        moAll.forEach(function (m) {   /* TA 发的动态删掉；TA 在别人动态下的赞和评论也拿掉 */
+          if (m.authorId === c.id) { tx.objectStore('moments').delete(m.id); return; }
+          var n1 = (m.likes || []).length, n2 = (m.comments || []).length;
+          m.likes = (m.likes || []).filter(function (x) { return x !== c.id; });
+          m.comments = (m.comments || []).filter(function (x) { return x.authorId !== c.id; });
+          if (m.likes.length !== n1 || m.comments.length !== n2) { m.seen = {}; tx.objectStore('moments').put(m); }
+        });
+        tx.objectStore('characters').delete(c.id);
+        await new Promise(function (res, rej) { tx.oncomplete = res; tx.onerror = tx.onabort = function () { rej(tx.error || new Error('事务中断')); }; });
+        clearUnread(c.id);
+        if (cur && cur.id === c.id) cur = null;
+        editing = null; nav = ['s-home', 's-list']; activate('s-list'); syncHist(); iosAlert('已删除', '角色已删除');
+      } catch (e) {
+        toast('删除失败：' + (e && e.message ? e.message : e));
+      }
     }, true);
   } })));
   editing._collect = function () {
