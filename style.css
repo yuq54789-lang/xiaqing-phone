@@ -16,7 +16,7 @@
   /* —— 顶部：圆角长方形照片区 —— */
   --home-top:10px;       /* 整个桌面内容离屏幕顶部的距离（越大整体越往下） */
   --home-side:20px;      /* 桌面内容左右边距 */
-  --photo-y:24px;        /* 顶部照片区 上下微调 */
+  --photo-y:16px;        /* 顶部照片区 上下微调 */
   --photo-h:185px;       /* 顶部照片区高度（紧凑可改 155px，偏高可改 215px） */
   --photo-radius:24px;   /* 顶部照片区圆角 */
   --photo-bottom:26px;   /* 顶部照片区 与 下面图标区 的间距 */
@@ -301,11 +301,11 @@ button { cursor:pointer; }
 .av-pick .avatar { width:52px; height:52px; }
 /* 桌面 */
 #s-home { background:radial-gradient(120% 60% at 50% 0%, color-mix(in srgb, var(--accent) 14%, var(--bg)) 0%, var(--bg) 70%); }
-.home { padding:calc(var(--home-top) + env(safe-area-inset-top)) var(--home-side) calc(130px + env(safe-area-inset-bottom)); }
+.home { overflow:hidden; padding:calc(var(--home-top) + env(safe-area-inset-top)) var(--home-side) 0; }
 #s-home { text-shadow:0 1px 3px rgba(0,0,0,.16); }
 .hm-photo {
   width:100%; height:var(--photo-h); border-radius:var(--photo-radius);
-  margin-top:var(--photo-y); margin-bottom:var(--photo-bottom);
+  top:var(--photo-y); margin-bottom:var(--photo-bottom);
   overflow:hidden; border:0; padding:0; position:relative;
   box-shadow:var(--photo-shadow);
   background:color-mix(in srgb, var(--card) 58%, transparent) center/cover no-repeat;
