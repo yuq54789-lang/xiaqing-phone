@@ -115,7 +115,6 @@ var DEFAULTS = {
   notifyUrl: '', notifyName: '', /* 消息提示音（网址 / 上传的文件名） */
   clockLayout: 'h', clockColor: '', dateColor: '', wxColor: '', clockDy: 0, dateDy: 0, wxDy: 0, clockDx: 0, dateDx: 0, wxDx: 0,   /* 时钟：横/竖排、三处文字颜色、三处上下及左右位置（互不绑定） */
   iconUrls: {},                  /* 自定义桌面图标：{ 应用名: 图片网址或 data URI } */
-  asrLang: 'zh-CN',              /* 语音识别语言 */
   showTime: true,                /* 每条气泡下面显示时间（几点几分） */
   autoStripFormat: true,         /* 自动去格式：清除 AI 回复里的 Markdown 符号、多余 HTML/XML 标签与空行（新旧消息均生效） */
     enterSend: false,              /* 回车发送（电脑键盘）：开=Enter 发送、Shift+Enter 换行；关=Enter 换行、Ctrl+Enter 发送 */
@@ -2058,11 +2057,9 @@ function msgNode(m) {
   } else if (t === 'voice' && !meta.audio && m.role === 'assistant') {
     b = h('div', { class: 'bubble vmsg' });
     var tb = h('button', { type: 'button', class: 'vplay', text: '▶', 'aria-label': '播放语音' });
-    b.addEventListener('click', function (e) { if (e.target.closest('.vconv')) return; e.stopPropagation(); if (selMode || Date.now() - lastLP < 700) return; speakVoice(tb, m.content, b); });
+    b.addEventListener('click', function (e) { e.stopPropagation(); if (selMode || Date.now() - lastLP < 700) return; speakVoice(tb, m.content, b); });
     b.appendChild(h('div', { class: 'vrow' }, tb, h('span', { class: 'vbar' }, h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i')), h('span', { class: 'vdur', text: fmtDur(meta.duration || estSpeakSecs(m.content)) })));
-    var tx = h('div', { class: 'vtext', text: stripVoiceTags(m.content) });
-    if (cur && cur.autoVoiceText === false) { tx.hidden = true; b.appendChild(tx); b.appendChild(h('button', { type: 'button', class: 'vconv', text: '转文字', onclick: function (e) { e.stopPropagation(); tx.hidden = false; this.remove(); } })); }
-    else b.appendChild(tx);
+    b.appendChild(h('div', { class: 'vtext', text: stripVoiceTags(m.content) }));
   } else if (t === 'voice' && meta.audio) {
     b = h('div', { class: 'bubble vmsg' });
     var pb = h('button', { type: 'button', class: 'vplay', text: '▶', 'aria-label': '播放语音' });
@@ -2406,9 +2403,6 @@ function showMsgPop(items, anchor) {
 }
 
 /* ---------- 语音消息 ---------- */
-var SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;   /* 浏览器自带的实时语音识别（Chrome 有；有些内置浏览器没有） */
-var SPEECH_LANGS = [['zh-CN', '中文（普通话）'], ['zh-TW', '中文（繁体）'], ['en-US', 'English'], ['ja-JP', '日本語'], ['ko-KR', '한국어'], ['es-ES', 'Español'], ['fr-FR', 'Français'], ['de-DE', 'Deutsch'], ['ru-RU', 'Русский']];
-function asrLang() { return settings.asrLang || 'zh-CN'; }
 function fmtDur(s) { return Math.max(1, Math.round(s || 0)) + '″'; }
 var vAudio = null, vBtn = null;
 var vCtxSrc = null;
@@ -2460,7 +2454,7 @@ function voiceUnavailable(why, err) {
   var info = '页面地址类型：' + location.protocol + '\n安全环境(https/localhost)：' + (window.isSecureContext ? '是' : '否') + '\n浏览器开放的录音接口：' + (navigator.mediaDevices && navigator.mediaDevices.getUserMedia ? '有' : '没有') + '\nMediaRecorder：' + (window.MediaRecorder ? '有' : '没有') + (err ? '\n错误：' + (err.name || '') + ' ' + (err.message || '') : '');
   openSheet([h('h3', { text: '这里没法直接录音' }), h('div', { class: 'hint', text: why }),
     h('pre', { class: 'vdiag', text: info }),
-    h('div', { class: 'hint', text: '备用办法：用手机系统自带的录音机录一段（或选一个已有的音频文件）发出去。这样不需要浏览器的麦克风权限，但没有实时转文字。部署到 https 网址（比如 GitHub Pages）就能直接录。' }),
+    h('div', { class: 'hint', text: '备用办法：用手机系统自带的录音机录一段（或选一个已有的音频文件）发出去。这样不需要浏览器的麦克风权限。部署到 https 网址（比如 GitHub Pages）就能直接录。' }),
     h('div', { class: 'btn-row' },
       h('button', { type: 'button', class: 'btn primary', text: '用系统录音机录', onclick: function () { closeSheet(); voiceFromFile(true); } }),
       h('button', { type: 'button', class: 'btn', text: '选择音频文件', onclick: function () { closeSheet(); voiceFromFile(false); } }),
@@ -2514,7 +2508,7 @@ function voiceFromFile(capture) {
     url = url.replace(/^data:[^;,]*/, 'data:' + mt);
     toast('正在处理音频…'); url = await toPlayableAudio(url);
     await pushVoiceMsg({ id: uid(cur.id), characterId: cur.id, role: 'user', type: 'voice', content: '', ts: Date.now(), meta: { duration: Math.round(Math.min(secs, 600)), audio: url, tone: '', asr: '' } });
-    if (cur.autoVoiceText !== false) voiceTip();
+    voiceTip();
   });
   f.click();
 }
@@ -2524,16 +2518,15 @@ async function openVoiceRecorder() {
   var stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch (e) { voiceUnavailable(e && e.name === 'NotAllowedError' ? '没拿到麦克风权限。本地文件页面有的浏览器每次都不让用麦克风，或者需要在系统设置里给这个浏览器开麦克风权限。' : '打不开麦克风。', e); return; }
-  var autoOn = cur.autoVoiceText !== false, auto = autoOn && !!SpeechRec;
   var mime = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/webm', 'audio/ogg'].filter(function (t) { try { return MediaRecorder.isTypeSupported(t); } catch (e) { return false; } })[0] || '';
   var rec;
   try { rec = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 24000 } : { audioBitsPerSecond: 24000 }); }
   catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); voiceUnavailable('录音启动失败。', e); return; }
-  var chunks = [], frames = [], transcript = '', baseText = '', t0 = Date.now(), done = false, rc = null, ac = null, an = null, buf = null, timer = null;
+  var chunks = [], frames = [], t0 = Date.now(), done = false, ac = null, an = null, buf = null, timer = null;
   rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
   try { ac = new (window.AudioContext || window.webkitAudioContext)(); an = ac.createAnalyser(); an.fftSize = 1024; ac.createMediaStreamSource(stream).connect(an); buf = new Float32Array(an.fftSize); } catch (e) { ac = null; an = null; }
   var timeEl = h('div', { class: 'vtime', text: '0:00' }), lvl = h('i');
-  var live = h('div', { class: 'vlive', text: auto ? '正在听…说完点「发送」' : (!autoOn ? '已关闭自动转文字：发送后点气泡里的「转文字」' : '这个浏览器没有语音识别：发送后点气泡里的「转文字」') });
+  var live = h('div', { class: 'vlive', text: '正在录音…说完点「发送」' });
   var sendBtn = h('button', { type: 'button', class: 'btn primary', text: '发送' }), cancelBtn = h('button', { type: 'button', class: 'btn', text: '取消' });
   var pop = h('div', { class: 'voice-pop' }, h('div', { class: 'voice-card' }, h('div', { class: 'vrec' }, h('span', { class: 'dot' }), '正在录音'), timeEl, h('div', { class: 'vlevel' }, lvl), live, h('div', { class: 'btn-row' }, cancelBtn, sendBtn)));
   document.body.appendChild(pop);
@@ -2542,7 +2535,6 @@ async function openVoiceRecorder() {
   function cleanup() {
     muRelease(rec);
     clearInterval(timer);
-    try { if (rc) { rc.onend = null; rc.abort(); } } catch (e) {}
     try { if (rec.state !== 'inactive') rec.stop(); } catch (e) {}
     stream.getTracks().forEach(function (t) { t.stop(); }); try { if (ac) ac.close(); } catch (e) {}
     pop.remove();
@@ -2553,30 +2545,18 @@ async function openVoiceRecorder() {
     timeEl.textContent = Math.floor(el / 60) + ':' + ('0' + Math.floor(el % 60)).slice(-2);
     if (el >= VOICE_MAX) { clearInterval(timer); live.textContent = '已录满 ' + VOICE_MAX + ' 秒，点「发送」'; stopRec(); }
   }, 100);
-  if (auto) {
-    try {
-      rc = new SpeechRec(); rc.lang = asrLang(); rc.continuous = true; rc.interimResults = true;
-      rc.onresult = function (e) { var t = ''; for (var i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; transcript = baseText + t; live.textContent = transcript || '正在听…'; };
-      rc.onerror = function () {};
-      rc.onend = function () { if (!done) { baseText = transcript ? transcript + (/[一-鿿぀-ヿ]$/.test(transcript) ? '' : ' ') : ''; try { rc.start(); } catch (e) {} } };   /* 连续识别中途会自己结束，接着开 */
-      rc.start();
-    } catch (e) { rc = null; }
-  }
   rec.start(500);
   cancelBtn.onclick = function () { done = true; cleanup(); };
   sendBtn.onclick = async function () {
     if (done) return; done = true; sendBtn.disabled = true; sendBtn.textContent = '处理中…';
     var secs = (Date.now() - t0) / 1000;
-    try { if (rc) rc.stop(); } catch (e) {}
-    if (rc) await sleep(450);   /* 等识别器吐出最后一句 */
     await stopRec();
     var blob = new Blob(chunks, { type: (mime || 'audio/webm').split(';')[0] });
     if (secs < 0.8 || !blob.size) { cleanup(); toast('说话时间太短'); return; }
     var url = await new Promise(function (res, rej) { var rd = new FileReader(); rd.onload = function () { res(rd.result); }; rd.onerror = rej; rd.readAsDataURL(blob); });
     cleanup();
-    var text = String(transcript || '').trim();
-    var m = { id: uid(cur.id), characterId: cur.id, role: 'user', type: 'voice', content: text, ts: Date.now(), meta: { duration: Math.round(Math.min(secs, VOICE_MAX)), audio: url, tone: toneFromFrames(frames, text), asr: text ? 'live' : '' } };
-    if (autoOn && !text) voiceTip();
+    var m = { id: uid(cur.id), characterId: cur.id, role: 'user', type: 'voice', content: '', ts: Date.now(), meta: { duration: Math.round(Math.min(secs, VOICE_MAX)), audio: url, tone: toneFromFrames(frames, ''), asr: '' } };
+    voiceTip();
     await pushVoiceMsg(m);
   };
 }
@@ -2934,8 +2914,6 @@ function stripThinking(text) {
   t = stripNakedThinking(t);
   return stripLeakedPlan(t);
 }
-/* 本机转文字（不走你的 API）：新版 Chrome 能直接把录音喂给识别器；旧的就「外放 + 麦克风听」 */
-/* 用 API 转文字（会请求 1 次）：Gemini 官方地址 → 用主模型听；其它 → 走反代的 /v1/audio/transcriptions（OpenAI 格式的 whisper 接口） */
 
 /* 表情包面板 */
 $('b-sticker').onclick = function () { openStickerPanel('all', false); };
@@ -3255,7 +3233,7 @@ async function applyDictation(ids, texts) {
     vm.content = tx; vm.meta = Object.assign({}, vm.meta, { asr: 'model' }); await dbPut('messages', vm); got++;
     var old = document.querySelector('.row[data-id="' + vm.id + '"]'), nn = msgNode(vm); if (old && nn) old.replaceWith(nn);
   }
-  if (!got) toast('这次模型没有写出语音的文字，可以点气泡里的「转文字」');
+  if (!got) toast('这次模型没有写出语音的文字');
 }
 async function generateReply(fresh) {
   var char = cur, box = $('msgs'), r = rounds[char.id];
@@ -3991,7 +3969,6 @@ onShow['s-char'] = async function () {
   var auto = switchEl(c.autoMemory && c.autoMemory.enabled);
   var thAuto = switchEl(c.autoThought && c.autoThought.enabled), thInject = switchEl(c.injectThought);
   charOffWas = !!c.offlineMode;
-  var avOn = switchEl(c.autoVoiceText !== false, function () {});
   var aiVoiceOn = switchEl(!!c.aiVoice, function () {});
   var offPresets = await dbAll('offlinePresets');
   var offOn = switchEl(c.offlineMode, function (v) { offBox.hidden = !v; });
@@ -4028,7 +4005,6 @@ onShow['s-char'] = async function () {
   body.appendChild(h('div', { class: 'group' }, field('短期窗口：每次带多少条最近的原话（留空用全局）', f.ctx),
     h('div', { class: 'field inline' }, h('div', {}, h('label', { text: '自动总结记忆' }), h('div', { class: 'hint', text: '开启后：未总结的原话攒到「窗口 + 步长」条时，后台静默把最旧的一批并进「前情提要」，并从短期窗口移出（聊天记录本身不删）。' })), auto.el), field('总结步长：溢出多少条总结一次（留空用全局）', f.interval)));
   body.appendChild(h('div', { class: 'group-title', text: '语音' }));
-  body.appendChild(h('div', { class: 'group' }, h('div', { class: 'field inline' }, h('div', {}, h('label', { text: '语音自动转文字' }), h('div', { class: 'hint', text: '你发语音时，用浏览器自带的识别实时转成文字（不走 API）；角色的语音气泡也据此直接显示文字。关闭后都先不显示，点气泡里的「转文字」再显示。AI 听你的语音不受这个开关影响。' })), avOn.el)));
   body.appendChild(h('div', { class: 'group' }, h('div', { class: 'field inline' }, h('div', {}, h('label', { text: '允许角色发语音' }), h('div', { class: 'hint', text: '角色偶尔会发语音气泡：说的话直接带在回复里（不额外请求），点语音气泡用「设置 → 语音合成（TTS）」里填的接口合成并播放，合成过的会缓存，重复点不再消耗额度。没配置 TTS 就不能播放。线下模式不会发。' })), aiVoiceOn.el)));
   body.appendChild(h('div', { class: 'group-title', text: '线下模式（小说式长文回复）' }));
   body.appendChild(h('div', { class: 'group' }, h('div', { class: 'field inline' }, h('div', {}, h('label', { text: '开启线下模式' }), h('div', { class: 'hint', text: '开启后角色用小说式长文回复，不拆气泡、不发表情包' })), offOn.el), offBox));
@@ -4113,7 +4089,7 @@ onShow['s-char'] = async function () {
     c.avatar = av.avatar; c.userAvatar = av.userAvatar;
     c.autoThought = { enabled: thAuto.input.checked }; c.momentsOn = moOn.input.checked; c.periodOn = peOn.input.checked; c.watchOn = wOn.input.checked;
     c.pinned = pinOn.input.checked; c.timeAware = taOn.input.checked; c.timeZone = tzSel.value || '';
-    c.autoVoiceText = avOn.input.checked; c.aiVoice = aiVoiceOn.input.checked;
+    c.aiVoice = aiVoiceOn.input.checked;
     c.offlineMode = offOn.input.checked;
     var mn = Math.max(1, Math.round(Number(offMin.value) || 200)), mx = Math.max(1, Math.round(Number(offMax.value) || 600));
     if (mn > mx) { var tt = mn; mn = mx; mx = tt; }
@@ -4654,14 +4630,11 @@ function buildSettingsBase() {
     sw('sysNotify', '后台系统通知', '切到别的 App 或锁屏时，角色发来的第一条消息会弹系统通知。打开时会向浏览器申请通知权限；有些内置浏览器不支持。'),
     txt('bubbleSlow', '气泡出现速度（倍数）', 'number', '1', '模拟真人打字：1=默认，2=再慢一倍，0.5=快一倍，0=不等待、直接全部弹出')));
 
-  var asrSel = h('select', {}); SPEECH_LANGS.forEach(function (l) { asrSel.appendChild(h('option', { value: l[0], text: l[1] })); });
-  asrSel.value = draft.asrLang || 'zh-CN'; asrSel.onchange = function () { draft.asrLang = asrSel.value; markDirty(); };
   var vsSel = h('select', {}, h('option', { value: 'audio', text: '直接发音频（Gemini 等能听的模型）' }), h('option', { value: 'text', text: '只发文字 + 语气提示' }));
   vsSel.value = draft.voiceSend || 'audio'; vsSel.onchange = function () { draft.voiceSend = vsSel.value; markDirty(); };
   body.appendChild(h('div', { class: 'group-title', text: '语音' }));
   body.appendChild(h('div', { class: 'group' },
-    field('发语音给 AI 的方式', vsSel, '直接发音频：AI 自己听语气，不用先转文字，也不多一次请求（只发还没被回复过的那条语音，之后变成文字）。模型听不了音频时选「只发文字」'),
-    field('语音识别语言', asrSel, '录音时实时识别、长按「转文字」都用这个语言')));
+    field('发语音给 AI 的方式', vsSel, '直接发音频：AI 自己听语气，不用先转文字，也不多一次请求（只发还没被回复过的那条语音，之后变成文字）。模型听不了音频时选「只发文字」')));
   var tc = ttsCfg();
   function ttsF(key, label, ph, type, hint) {
     var i = h('input', { type: type || 'text', placeholder: ph, value: key === 'model' ? tc.model : tc[key], autocomplete: 'off' });
