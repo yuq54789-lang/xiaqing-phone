@@ -119,7 +119,7 @@ var DEFAULTS = {
   autoStripFormat: true,         /* 自动去格式：清除 AI 回复里的 Markdown 符号、多余 HTML/XML 标签与空行（新旧消息均生效） */
     enterSend: false,              /* 回车发送（电脑键盘）：开=Enter 发送、Shift+Enter 换行；关=Enter 换行、Ctrl+Enter 发送 */
   sysNotify: false,              /* 页面在后台时发系统通知（需要浏览器允许） */
-  voiceSend: 'audio',            /* 发语音给 AI 的方式：audio=直接发音频（Gemini 等能听的模型）；text=只发文字+语气提示 */
+  voiceSend: 'audio',            /* 发语音给 AI 的方式：audio=直接发音频（Gemini 等能听的模型）；text=STT 转文字+语气提示（全模型通用） */
   trEmail: ''                    /* MyMemory 提额邮箱（挂上有效邮箱后，每日免费额度从 5000 字符提高到 50000 字符） */
 };
 var settings = Object.assign({}, DEFAULTS);
@@ -2066,7 +2066,7 @@ function msgNode(m) {
     pb.addEventListener('click', function (e) { e.stopPropagation(); toggleVoice(pb, meta.audio); });
     b.appendChild(h('div', { class: 'vrow' }, pb, h('span', { class: 'vbar' }, h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i')), h('span', { class: 'vdur', text: fmtDur(meta.duration) })));
     if (m.content) b.appendChild(h('div', { class: 'vtext', text: m.content }));
-    else b.appendChild(h('div', { class: 'vtext vpend', text: '（AI 回复时会写出文字）' }));
+    else b.appendChild(h('div', { class: 'vtext vpend', text: (settings.voiceSend || 'audio') === 'text' ? (sttReady() ? '（正在转文字…）' : '（未配置 STT 转文字）') : '（AI 回复时会写出文字）' }));
   } else if (t === 'voice' && !meta.audio && m.role === 'user') {
     b = h('div', { class: 'bubble vmsg expired' });
     b.appendChild(h('div', { class: 'vtext vpend', text: '[语音 ' + fmtDur(meta.duration) + ' · 音频已过期清理]' }));
@@ -2507,8 +2507,9 @@ function voiceFromFile(capture) {
     var ext = (file.name.match(/\.([a-z0-9]+)$/i) || [])[1] || '', mt = /^audio\//.test(file.type) ? file.type : (AUDIO_MIME[ext.toLowerCase()] || 'audio/mp4');
     url = url.replace(/^data:[^;,]*/, 'data:' + mt);
     toast('正在处理音频…'); url = await toPlayableAudio(url);
-    await pushVoiceMsg({ id: uid(cur.id), characterId: cur.id, role: 'user', type: 'voice', content: '', ts: Date.now(), meta: { duration: Math.round(Math.min(secs, 600)), audio: url, tone: '', asr: '' } });
-    voiceTip();
+    var vm0 = { id: uid(cur.id), characterId: cur.id, role: 'user', type: 'voice', content: '', ts: Date.now(), meta: { duration: Math.round(Math.min(secs, 600)), audio: url, tone: '', asr: '' } };
+    await pushVoiceMsg(vm0);
+    if ((settings.voiceSend || 'audio') === 'text') sttRunForMsg(vm0); else voiceTip();
   });
   f.click();
 }
@@ -2556,8 +2557,8 @@ async function openVoiceRecorder() {
     var url = await new Promise(function (res, rej) { var rd = new FileReader(); rd.onload = function () { res(rd.result); }; rd.onerror = rej; rd.readAsDataURL(blob); });
     cleanup();
     var m = { id: uid(cur.id), characterId: cur.id, role: 'user', type: 'voice', content: '', ts: Date.now(), meta: { duration: Math.round(Math.min(secs, VOICE_MAX)), audio: url, tone: toneFromFrames(frames, ''), asr: '' } };
-    voiceTip();
     await pushVoiceMsg(m);
+    if ((settings.voiceSend || 'audio') === 'text') sttRunForMsg(m); else voiceTip();
   };
 }
 /* 底栏「＋」：向上展开一列悬浮圆（语音 / 音频文件 / 图片 / 一起听 / 看手机），做法和右上角 ⋯ 一样 */
@@ -2805,6 +2806,77 @@ async function speakVoice(btn, text, bub) {
     btn.textContent = '▶'; if (bub) bub.classList.remove('playing', 'loading');
     iosAlert('语音合成失败', e.message || String(e));
   } finally { delete ttsBusy[kk]; }
+}
+/* ---------- 外部 STT（语音转文字，兼容 OpenAI /v1/audio/transcriptions）：配置存在 localStorage，不走右上角「保存」 ---------- */
+var STT_PROVIDERS = [
+  { id: 'groq', name: 'Groq 免费 Whisper（需代理，每日免费 2000 次）', url: 'https://api.groq.com/openai/v1', model: 'whisper-large-v3' },
+  { id: 'siliconflow', name: '硅基流动 SenseVoice（国内直连）', url: 'https://api.siliconflow.cn/v1', model: 'FunAudioLLM/SenseVoiceSmall' },
+  { id: 'openai', name: 'OpenAI Whisper（官方付费）', url: 'https://api.openai.com/v1', model: 'whisper-1' }
+];
+function sttCfg() {
+  var o = {}; try { o = JSON.parse(localStorage.getItem('mp_stt') || '{}') || {}; } catch (e) {}
+  return { url: String(o.url || '').trim(), key: String(o.key || '').trim(), model: String(o.model || '').trim() || 'whisper-1' };
+}
+function sttSave(o) { try { localStorage.setItem('mp_stt', JSON.stringify(o)); } catch (e) { toast('保存失败：浏览器不让写本地存储'); } }
+function sttReady() { var c = sttCfg(); return !!(c.url && c.key); }
+function sttEndpoint(u) {
+  var b = String(u || '').trim().replace(/\/+$/, '');
+  if (!b) return '';
+  if (/\/audio\/transcriptions$/.test(b)) return b;
+  b = b.replace(/\/v1$/, '');
+  return b + '/v1/audio/transcriptions';
+}
+async function sttTranscribe(dataUri) {
+  var c = sttCfg();
+  if (!c.url || !c.key) throw new Error('还没配置语音转文字（STT）接口地址或密钥');
+  var blob = null, fname = 'voice.wav';
+  try {
+    var wavB64 = await audioToWavB64(dataUri), bin0 = atob(wavB64), u80 = new Uint8Array(bin0.length);
+    for (var i0 = 0; i0 < bin0.length; i0++) u80[i0] = bin0.charCodeAt(i0);
+    blob = new Blob([u80], { type: 'audio/wav' });
+  } catch (e0) {
+    var mm = /^data:([^;,]+);base64,([\s\S]*)$/.exec(dataUri || '');
+    if (!mm) throw new Error('音频数据格式不对');
+    var mime = mm[1].toLowerCase(), bin = atob(mm[2]), u8 = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    var extMap = { 'audio/webm': 'webm', 'audio/mp4': 'm4a', 'audio/m4a': 'm4a', 'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/flac': 'flac', 'audio/aac': 'aac' };
+    fname = 'voice.' + (extMap[mime] || 'webm');
+    blob = new Blob([u8], { type: mime });
+  }
+  var fd = new FormData();
+  fd.append('file', blob, fname);
+  fd.append('model', c.model || 'whisper-1');
+  var res = await fetch(sttEndpoint(c.url), { method: 'POST', headers: { 'Authorization': 'Bearer ' + c.key }, body: fd });
+  if (!res.ok) { var raw = ''; try { raw = await res.text(); } catch (e) {} throw new Error('语音转文字失败 ' + res.status + (raw ? '：' + raw.slice(0, 200) : '')); }
+  var txt = '', ct = res.headers.get('content-type') || '';
+  if (ct.indexOf('application/json') !== -1) { var j = await res.json(); txt = String((j && j.text) || '').trim(); }
+  else { txt = String(await res.text()).trim(); if (txt.charAt(0) === '{') { try { var j2 = JSON.parse(txt); if (j2 && j2.text != null) txt = String(j2.text).trim(); } catch (e) {} } }
+  if (!txt) throw new Error('STT 接口返回了空文字');
+  return txt;
+}
+var sttBusy = {};
+async function sttRunForMsg(m) {
+  if (!m || !m.meta || !m.meta.audio || String(m.content || '').trim()) return;
+  if (!sttReady()) { toast('请先在「API设置 → 语音转文字（STT）」配置接口，或切回「直接发音频」'); return; }
+  if (sttBusy[m.id]) return;
+  sttBusy[m.id] = true;
+  try {
+    var txt = await sttTranscribe(m.meta.audio);
+    var fresh = (await dbGet('messages', m.id)) || m;
+    if (!String(fresh.content || '').trim()) {
+      fresh.content = txt; fresh.meta = Object.assign({}, fresh.meta, { asr: 'stt' });
+      await dbPut('messages', fresh); m.content = txt; m.meta = fresh.meta;
+      var old = document.querySelector('.row[data-id="' + fresh.id + '"]'), nn = msgNode(fresh);
+      if (old && nn) old.replaceWith(nn);
+    }
+  } catch (e) {
+    toast('转文字失败：' + (e.message || e));
+    var row = document.querySelector('.row[data-id="' + m.id + '"]'), vp = row && row.querySelector('.vpend');
+    if (vp) {
+      vp.textContent = '（转文字失败，点这里重试）'; vp.style.cursor = 'pointer';
+      vp.onclick = function (ev) { ev.stopPropagation(); vp.textContent = '（正在转文字…）'; vp.onclick = null; sttRunForMsg(m); };
+    }
+  } finally { delete sttBusy[m.id]; }
 }
 /* 去掉模型的思考过程：<think>/<thinking>/<thought> 标签，以及「🫧thought / 🫧thinking」标记及其内容 */
 function stripLeakedPlan(t) {
@@ -3154,6 +3226,19 @@ async function buildPrompt(char) {
       var vm = history[vi];
       if (vm.type === 'voice' && vm.role === 'user' && vm.meta && vm.meta.audio) {
         try { wavs[vm.id] = await audioToWavB64(vm.meta.audio); audioUsed = true; if (!String(vm.content || '').trim()) dictIds.push(vm.id); } catch (e) { toast('这条语音没法转成可发送的音频，改发文字提示'); }
+      }
+    }
+  } else if (sttReady()) {
+    for (var vi2 = lastAi + 1; vi2 < history.length; vi2++) {
+      var vm2 = history[vi2];
+      if (vm2.type === 'voice' && vm2.role === 'user' && vm2.meta && vm2.meta.audio && !String(vm2.content || '').trim()) {
+        try {
+          var sttTxt = await sttTranscribe(vm2.meta.audio);
+          vm2.content = sttTxt; vm2.meta = Object.assign({}, vm2.meta, { asr: 'stt' });
+          await dbPut('messages', vm2);
+          var oldV = document.querySelector('.row[data-id="' + vm2.id + '"]'), nnV = msgNode(vm2);
+          if (oldV && nnV) oldV.replaceWith(nnV);
+        } catch (e) { toast('STT 转文字失败：' + (e.message || e)); }
       }
     }
   }
@@ -4552,6 +4637,45 @@ function ttsPresetGroup() {
   return [h('div', { class: 'group-title', text: 'TTS 预设（一键切换）' }), h('div', { class: 'group' }, field('当前 TTS 预设', sel,
     '预设包含：接口地址、密钥、音色 ID、模型名称。TTS 的设置不走右上角「保存」：切换、另存、更新都是立刻生效。修改下面的内容后，要点「更新」才会存进预设。')), row];
 }
+/* ---- STT 预设：语音转文字配置与预设（改完即生效，不走右上角「保存」） ---- */
+function sttPresets() {
+  var o = {}; try { o = JSON.parse(localStorage.getItem('mp_stt_presets') || '{}') || {}; } catch (e) {}
+  return { list: Array.isArray(o.list) ? o.list : [], active: o.active || null };
+}
+function sttPresetsSave(o) { try { localStorage.setItem('mp_stt_presets', JSON.stringify(o)); } catch (e) { toast('保存失败：浏览器不让写本地存储'); } }
+function sttPresetGroup() {
+  var pr = sttPresets(), list = pr.list, active = list.find(function (p) { return p.id === pr.active; });
+  var sel = h('select', {}, h('option', { value: '', text: '（未使用预设）' }));
+  list.forEach(function (p) { sel.appendChild(h('option', { value: p.id, text: p.name })); });
+  sel.value = active ? active.id : '';
+  sel.onchange = function () {
+    var p = list.find(function (x) { return x.id === sel.value; });
+    pr.active = p ? p.id : null; sttPresetsSave(pr);
+    if (p) sttSave({ url: p.url || '', key: p.key || '', model: p.model || 'whisper-1' });
+    buildSettings(); toast(p ? '已切换到「' + p.name + '」' : '已取消预设');
+  };
+  function snapshot() { var c = sttCfg(); return { url: c.url, key: c.key, model: c.model }; }
+  var row = h('div', { class: 'btn-row', style: 'margin:8px 0 14px' },
+    h('button', { class: 'btn', text: '另存为新预设', onclick: function () {
+      nameSheet('预设名称', '', async function (name) {
+        var p = Object.assign({ id: uid('stt'), name: name }, snapshot());
+        list.push(p); pr.active = p.id; sttPresetsSave(pr); buildSettings(); toast('已存为预设「' + name + '」');
+      }, '例如：Groq 免费 / 硅基流动');
+    } }),
+    active ? h('button', { class: 'btn', text: '更新「' + active.name + '」', onclick: function () {
+      Object.assign(active, snapshot()); sttPresetsSave(pr); toast('已更新「' + active.name + '」');
+    } }) : null,
+    active ? h('button', { class: 'btn', text: '重命名', onclick: function () {
+      nameSheet('重命名', active.name, async function (name) { active.name = name; sttPresetsSave(pr); buildSettings(); }, '预设名称');
+    } }) : null,
+    active ? h('button', { class: 'btn danger', text: '删除', onclick: function () {
+      confirmSheet('删除预设「' + active.name + '」？当前填写的内容不会被清空。', '删除', async function () {
+        list.splice(list.indexOf(active), 1); pr.active = null; sttPresetsSave(pr); buildSettings();
+      }, true);
+    } }) : null);
+  return [h('div', { class: 'group-title', text: 'STT 预设（一键切换）' }), h('div', { class: 'group' }, field('当前 STT 预设', sel,
+    '预设包含：接口地址、密钥、模型名称。STT 的设置不走右上角「保存」：切换、另存、更新都是立刻生效。修改下面的内容后，要点「更新」才会存进预设。')), row];
+}
 function pickModel(mk, bk, kk, done) {
   var q = h('input', { type: 'text', placeholder: '搜索，或直接输入模型名', style: 'width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)' });
   var list = h('div', { class: 'mdl-list' }), info = h('div', { class: 'hint', style: 'font-size:12px;color:var(--sub)' });
@@ -4582,12 +4706,13 @@ function buildSettings() {
   function titleIdx(txt) { return kids.findIndex(function (n) { return n.classList.contains('group-title') && n.textContent.indexOf(txt) === 0; }); }
   function pair(txt) { var i = titleIdx(txt); return i < 0 ? null : [kids[i], kids[i + 1]]; }
   var main = pair('主 API');
-  /* 副 API、TTS 各是一整块：「预设」标题 + 卡片 + 按钮行，再接本体标题 + 卡片，一起挪。顺序：主预设 → 主 API → 副预设 → 副 API → TTS 预设 → TTS */
-  var si = titleIdx('副 API 预设'), subIdx = titleIdx('副 API（'), ti = titleIdx('TTS 预设'), ttsIdx = titleIdx('语音合成');
+  /* 副 API、TTS、STT 各是一整块：「预设」标题 + 卡片 + 按钮行，再接本体标题 + 卡片，一起挪。顺序：主 API → 副 API → TTS → STT */
+  var si = titleIdx('副 API 预设'), subIdx = titleIdx('副 API（'), ti = titleIdx('TTS 预设'), ttsIdx = titleIdx('语音合成'), sti = titleIdx('STT 预设'), sttIdx = titleIdx('语音转文字');
   if (!main || si < 0 || subIdx < 0 || ti < 0 || ttsIdx < 0) return;
   var sub = kids.slice(si, subIdx + 2), tts = kids.slice(ti, ttsIdx + 2);
+  var stt = (sti >= 0 && sttIdx >= 0) ? kids.slice(sti, sttIdx + 2) : [];
   var ref = main[1].nextSibling;
-  sub.concat(tts).forEach(function (n) { body.insertBefore(n, ref); });
+  sub.concat(tts, stt).forEach(function (n) { body.insertBefore(n, ref); });
 }
 function buildSettingsBase() {
   function tempField() {
@@ -4630,11 +4755,11 @@ function buildSettingsBase() {
     sw('sysNotify', '后台系统通知', '切到别的 App 或锁屏时，角色发来的第一条消息会弹系统通知。打开时会向浏览器申请通知权限；有些内置浏览器不支持。'),
     txt('bubbleSlow', '气泡出现速度（倍数）', 'number', '1', '模拟真人打字：1=默认，2=再慢一倍，0.5=快一倍，0=不等待、直接全部弹出')));
 
-  var vsSel = h('select', {}, h('option', { value: 'audio', text: '直接发音频（Gemini 等能听的模型）' }), h('option', { value: 'text', text: '只发文字 + 语气提示' }));
+  var vsSel = h('select', {}, h('option', { value: 'audio', text: '直接发音频（Gemini 等能听的模型，顺带 AI 听写）' }), h('option', { value: 'text', text: 'STT 转文字 + 语气提示（Claude / DeepSeek 等全模型通用）' }));
   vsSel.value = draft.voiceSend || 'audio'; vsSel.onchange = function () { draft.voiceSend = vsSel.value; markDirty(); };
   body.appendChild(h('div', { class: 'group-title', text: '语音' }));
   body.appendChild(h('div', { class: 'group' },
-    field('发语音给 AI 的方式', vsSel, '直接发音频：AI 自己听语气，不用先转文字，也不多一次请求（只发还没被回复过的那条语音，之后变成文字）。模型听不了音频时选「只发文字」')));
+    field('发语音给 AI 的方式', vsSel, '直接发音频：AI 自己听语气并顺带写出文字，不多发请求；换用 Claude / DeepSeek 等听不了音频的模型时，选「STT 转文字」并在上方配置好 STT 接口。')));
   var tc = ttsCfg();
   function ttsF(key, label, ph, type, hint) {
     var i = h('input', { type: type || 'text', placeholder: ph, value: key === 'model' ? tc.model : tc[key], autocomplete: 'off' });
@@ -4648,6 +4773,28 @@ function buildSettingsBase() {
     ttsF('key', 'TTS 密钥（API Key）', 'sk-…', 'password'),
     ttsF('voice', '音色 ID（Voice ID）', '填服务商给的音色 ID', 'text'),
     ttsF('model', '模型名称', 'tts-1', 'text', '留空则用 tts-1。输入框改完点别处就自动保存，不用点右上角「保存」')));
+  var sc = sttCfg();
+  function sttF(key, label, ph, type, hint) {
+    var i = h('input', { type: type || 'text', placeholder: ph, value: key === 'model' ? sc.model : sc[key], autocomplete: 'off' });
+    i.addEventListener('change', function () { sc[key] = i.value.trim(); sttSave(sc); });
+    return field(label, i, hint);
+  }
+  var sttQuick = h('select', {}, h('option', { value: '', text: '选择常用服务商（自动填入地址和模型）…' }));
+  STT_PROVIDERS.forEach(function (p) { sttQuick.appendChild(h('option', { value: p.id, text: p.name })); });
+  sttQuick.onchange = function () {
+    var p = STT_PROVIDERS.find(function (x) { return x.id === sttQuick.value; });
+    sttQuick.value = '';
+    if (!p) return;
+    sc.url = p.url; sc.model = p.model; sttSave(sc); buildSettings();
+    toast('已填入「' + p.name.split('（')[0] + '」，贴上你的 API Key 即可使用');
+  };
+  sttPresetGroup().forEach(function (n) { body.appendChild(n); });
+  body.appendChild(h('div', { class: 'group-title', text: '语音转文字（STT，兼容 OpenAI Whisper 格式；用于听不了音频的模型）' }));
+  body.appendChild(h('div', { class: 'group' },
+    field('快捷填入服务商', sttQuick, '选完自动填好接口地址和模型名，只需要再粘贴你自己的 API Key；填好后可以在上方存为预设'),
+    sttF('url', 'STT 接口地址', 'https://api.groq.com/openai/v1', 'text', '末尾没写 /v1/audio/transcriptions 会自动补上。只存在这台设备的浏览器里'),
+    sttF('key', 'STT 密钥（API Key）', 'gsk_… / sk-…', 'password'),
+    sttF('model', '模型名称', 'whisper-large-v3', 'text', '留空则用 whisper-1。输入框改完点别处就自动保存，不用点右上角「保存」')));
   presetGroup(SEC_PRESET_CFG).forEach(function (n) { body.appendChild(n); });
   body.appendChild(h('div', { class: 'group-title', text: '副 API（总结、精炼记忆；留空则用主 API）' }));
   body.appendChild(h('div', { class: 'group' },
@@ -5051,7 +5198,7 @@ var PARTS = [
   { id: 'stk', name: '表情包', stores: ['stickers', 'stickerCategories'] },
   { id: 'presets', name: '预设（线下写作）', stores: ['offlinePresets'] },
   { id: 'beauty', name: '美化', stores: ['beautyPresets', 'miniPresets'], settings: BEAUTY_KEYS, files: ['homeBgFile', 'listBgFile', 'notifyFile'], hint: '主题、壁纸、字体、提示音、图标、CSS 及各种美化预设' },
-  { id: 'api', name: 'API 设置', stores: [], settings: API_KEYS_SET, local: ['mp_tts', 'mp_tts_presets'], hint: '含 API Key 和语音(TTS)接口地址/密钥，请自己保管', secret: true },
+  { id: 'api', name: 'API 设置', stores: [], settings: API_KEYS_SET, local: ['mp_tts', 'mp_tts_presets', 'mp_stt', 'mp_stt_presets'], hint: '含 API Key 及语音(TTS/STT)接口地址/密钥，请自己保管', secret: true },
   { id: 'misc', name: '其它设置', stores: [], settingsRest: true, hint: '世界书扫描深度、记忆条数、气泡速度、通知等' }
 ];
 function partOf(id) { return PARTS.find(function (p) { return p.id === id; }); }
