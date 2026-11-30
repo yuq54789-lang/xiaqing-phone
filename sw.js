@@ -1,7 +1,7 @@
 // 小手机 Service Worker：网络优先，离线时才用缓存（更新文件后下次打开就是新版）。
 // 另外负责：点系统通知 → 切到（或重新打开）对应角色的聊天页。
-const CACHE = 'myphone-v17';
-const FILES = ['./', './index.html', './style.css', './app.js'];
+const CACHE = 'myphone-v18';
+const FILES = ['./', './index.html', './style.css', './app.js', './privacy.js'];
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))));
