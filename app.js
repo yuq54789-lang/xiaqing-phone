@@ -1775,7 +1775,7 @@ async function openChat(cid) {
   refreshTitle(); if (selMode) exitSelect(); setQuote(null); $('input').placeholder = cur.offlineMode ? '写下你的动作或对白…' : '说点什么…';
   clearUnread(cid);
   var bn = document.getElementById('msg-banner'); if (bn) bn.remove();   /* 进了聊天，顶部的新消息通知条就收起来 */
-  var page = await pageMessages(cid, null, PAGE);
+  var page = filterPending(cid, await pageMessages(cid, null, PAGE));
   applyChatLook();
   trGen++;
   $('msgs').innerHTML = ''; oldest = null; lastShownTs = 0;
@@ -2131,10 +2131,14 @@ async function loadMore() {
   var page = await pageMessages(cur.id, oldest, PAGE);
   renderPage(page, true);
 }
+function filterPending(cid, list) {
+  var p = rounds[cid] && rounds[cid].pending;
+  return p && p.size ? list.filter(function (m) { return !p.has(m.id); }) : list;
+}
 async function reloadChat() {
   trGen++;
   $('msgs').innerHTML = ''; oldest = null; lastShownTs = 0;
-  renderPage(await pageMessages(cur.id, null, PAGE), false); scrollBottom();
+  renderPage(filterPending(cur.id, await pageMessages(cur.id, null, PAGE)), false); scrollBottom();
 }
 
 var lastLP = 0;   /* 最近一次长按的时间，用来避免长按后又触发点击 */
@@ -3367,6 +3371,7 @@ if (fresh || !r || !r.active) r = rounds[char.id] = { active: true, won: false, 
       var m = { id: uid(char.id), characterId: char.id, role: 'assistant', type: it.type, content: it.content, ts: base + i };
       if (it.meta) m.meta = it.meta; saved.push(m);
     });
+    r.pending = new Set(saved.map(function (sm) { return sm.id; }));
     await dbBulkPut('messages', saved);
     await applyDictation(prompt.dictIds, dict.texts);
     if (prompt.watchTs) { char.watchSince = prompt.watchTs; try { await dbPut('characters', char); } catch (e) {} }   /* 这段手机动态已经带过了，下次只带新的 */
@@ -3376,21 +3381,26 @@ if (fresh || !r || !r.active) r = rounds[char.id] = { active: true, won: false, 
       if (ex.thought) { await dbPut('thoughts', { characterId: char.id, heartfeltVoice: ex.thought.heartfeltVoice, randomJottings: ex.thought.randomJottings, ts: Date.now() }); refreshThoughtCloud(); }
       else toast('这次回复没带上心声（模型没按格式写）');
     }
-    /* 先存好，再一条一条弹出来；中途退出聊天也不丢 */
+    /* 先存好，再一条一条弹出来；中途退出聊天或删改消息也不会提前全弹出来 */
     var told = false, pre = {};
     saved.forEach(function (sm) { if (sm.type === 'sticker') pre[sm.id] = preloadImg(sm.content, 3000); });   /* 表情包趁「打字」的空档先加载好，弹出来时就是完整的，不再先空一下 */
     for (var k = 0; k < saved.length; k++) {
+      if (!r.active) break;
       var m2 = saved[k];
       await sleep(bubbleDelay(m2.type === 'text' || m2.type === 'offline' ? m2.content : '', k === 0));
+      if (!r.active) break;
       if (pre[m2.id]) await pre[m2.id];
+      if (r.pending) r.pending.delete(m2.id);
       var away = !viewingChat(char.id);
-      /* 你在聊天里：每条气泡都响一声。你不在（在列表/别的页面/后台）：只在第一条响一声并弹通知，后面几条不再响；你点进来之后这一轮剩下的也不再响 */
-      if (!told) playNotify();
+      var shown = cur && cur.id === char.id && !!box.querySelector('.row[data-id="' + m2.id + '"]');
+      /* 你在聊天里：每条新弹出的气泡都响一声。你不在（在列表/别的页面/后台）：只在第一条响一声并弹通知，后面几条不再响；你点进来之后这一轮剩下的也不再响 */
+      if (!told && !shown) playNotify();
       if (away) { notifyNewMsg(char, m2, !told); told = true; }   /* 用户不在这个聊天里：未读+1，第一条弹通知条 */
-      if (cur && cur.id === char.id && !box.querySelector('.row[data-id="' + m2.id + '"]')) {
+      if (cur && cur.id === char.id && !shown) {
         var n = msgNode(m2); if (n) { n.classList.add('pop'); box.appendChild(n); } lastShownTs = m2.ts; scrollBottom();
       }
     }
+    r.pending = null;
     r.active = false;
     maybeAutoSummarize(char);
   } catch (e) {
@@ -3447,6 +3457,7 @@ $('b-chatmenu').onclick = function () {
 };
 $('fab').addEventListener('click', function (e) { if (e.target === this) closeFab(); });
 async function regenerate() {
+  if (rounds[cur.id]) { rounds[cur.id].active = false; rounds[cur.id].pending = null; }
   var tail = await pageMessages(cur.id, null, 70), del = [];
   for (var i = tail.length - 1; i >= 0; i--) {
     if (tail[i].role === 'assistant' && !tail[i].hidden) del.push(tail[i]); else break;
@@ -3455,6 +3466,7 @@ async function regenerate() {
   await reloadChat(); generateReply(true);
 }
 async function clearChat() {
+  if (rounds[cur.id]) { rounds[cur.id].active = false; rounds[cur.id].pending = null; }
   var all = await pageMessages(cur.id, null, 1e9);
   var tx = db.transaction('messages', 'readwrite'), os = tx.objectStore('messages');
   all.forEach(function (m) { os.delete(m.id); });
