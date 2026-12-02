@@ -110,7 +110,7 @@ var DEFAULTS = {
   stream: false, themeId: 'default', customCss: '', homeBg: '', listBg: '', iconLabelColor: '', fontUrl: '', fontData: '', fontName: '',
   secBaseUrl: '', secApiKey: '', secModel: '',
   scanDepth: 5, worldBookMaxChars: 6000, defaultContext: 30, ctxWindow: 25, ctxStep: 30,
-  segMax: 300, profileMax: 800, memCompressAt: 6000, memStageMax: 1500, memAutoCompress: true, memConfirm: false, memTemp: 0.2, tokBudgetOn: false, tokBudget: 60000, maxOutTokens: 0, stickerPromptLimit: 60, period: null, myProfile: null, musicApi: '', musicApiBackup: '', apiPresets: [], activePresetId: null, secApiPresets: [], activeSecPresetId: null, weather: null, homeLayout: null,
+  segMax: 450, profileMax: 1500, memCompressAt: 8000, memStageMax: 1500, memAutoCompress: true, memHotDays: 365, memRecallMax: 3, memConfirm: false, memTemp: 0.2, tokBudgetOn: false, tokBudget: 60000, maxOutTokens: 0, stickerPromptLimit: 60, period: null, myProfile: null, musicApi: '', musicApiBackup: '', apiPresets: [], activePresetId: null, secApiPresets: [], activeSecPresetId: null, weather: null, homeLayout: null,
   bubbleSlow: 1,                 /* 气泡出现速度倍数：1=默认，越大越慢 */
   notifyUrl: '', notifyName: '', /* 消息提示音（网址 / 上传的文件名） */
   clockLayout: 'h', clockColor: '', dateColor: '', wxColor: '', clockDy: 0, dateDy: 0, wxDy: 0, clockDx: 0, dateDx: 0, wxDx: 0,   /* 时钟：横/竖排、三处文字颜色、三处上下及左右位置（互不绑定） */
@@ -211,17 +211,134 @@ function memTranscript(msgs, char) {
   });
   return out.join('\n');
 }
-/* 解析总结模型的输出：【本段摘要】+【固定信息】，顺序不限；没写标记就把整段当摘要；固定信息写「无」就当没变化 */
+function memMonth(ts) {
+  var n = Number(ts); if (!n || !isFinite(n)) return '';
+  var d = new Date(n); if (isNaN(d.getTime())) return '';
+  return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
+}
+function memMonthOf(m) { return (m && m.month) || memMonth((m && (m.from || m.to || m.ts)) || 0); }
+function memParseTags(raw) {
+  var t = String(raw || '').replace(/^[：:\s]+/, '').trim();
+  if (!t || /^[（(【\[]?\s*无\s*[）)】\]]?[。.]?$/.test(t)) return [];
+  var seen = {}, out = [];
+  t.split(/[,，、;；\n/|｜]+/).forEach(function (w) {
+    w = w.replace(/^[#＃\-—•*·\d.、\s]+|[。！!？?\s]+$/g, '').trim();
+    if (!w || w.length < 2 || w.length > 20 || /^无$/.test(w)) return;
+    var k = w.toLowerCase(); if (seen[k]) return; seen[k] = 1; out.push(w);
+  });
+  return out.slice(0, 8);
+}
+/* 解析总结模型的输出：【本段摘要】+【关键词】+【固定信息】，顺序不限；没写标记就把整段当摘要；固定信息写「无」就当没变化 */
 function parseMemOut(out) {
-  var t = String(out || '').trim(), re = /【\s*(本段摘要|固定信息)\s*】/g, marks = [], m;
+  var t = String(out || '').trim(), re = /【\s*(本段摘要|关键词|固定信息)\s*】/g, marks = [], m;
   while ((m = re.exec(t))) marks.push({ name: m[1], start: m.index, end: m.index + m[0].length });
-  if (!marks.length) return { seg: t, profile: null };
+  if (!marks.length) return { seg: t, tags: [], profile: null };
   var parts = {};
   marks.forEach(function (mk, i) { var next = marks[i + 1] ? marks[i + 1].start : t.length; if (parts[mk.name] == null) parts[mk.name] = t.slice(mk.end, next).trim(); });
   var seg = (parts['本段摘要'] || '').replace(/^[：:\s]+/, '').trim();
+  var tags = memParseTags(parts['关键词'] || '');
   var pr = parts['固定信息'] == null ? null : parts['固定信息'].replace(/^[：:\s]+/, '').trim();
   if (pr !== null && (!pr || /^[（(【\[]?\s*无\s*[）)】\]]?[。.]?$/.test(pr))) pr = null;
-  return { seg: seg, profile: pr };
+  return { seg: seg, tags: tags, profile: pr };
+}
+/* 按需召回：从已归档的原分段摘要里，根据最近几句聊天里的关键词/月份捞回最相关的几条（纯本地匹配，0 额外请求） */
+var MEM_STOP = { '我们': 1, '你们': 1, '他们': 1, '什么': 1, '怎么': 1, '为什么': 1, '记得': 1, '忘记': 1, '之前': 1, '以前': 1, '后来': 1, '现在': 1, '今天': 1, '明天': 1, '昨天': 1, '那个': 1, '这个': 1, '就是': 1, '还是': 1, '可以': 1, '不是': 1, '没有': 1, '一下': 1, '时候': 1, '觉得': 1, '知道': 1, '喜欢': 1, '其实': 1, '然后': 1, '因为': 1, '所以': 1, '但是': 1, '如果': 1, '真的': 1, '好像': 1, '已经': 1, '一直': 1, '应该': 1, '不会': 1, '不要': 1, '不能': 1, '可能': 1, '一点': 1, '这里': 1, '那里': 1, '这样': 1, '那样': 1, '自己': 1, '事情': 1, '东西': 1, '感觉': 1, '发生': 1, '聊聊': 1, '说说': 1, '哈哈': 1, '呵呵': 1, '嗯嗯': 1, '好的': 1 };
+var MEM_ZH_MON = { '一': 1, '二': 2, '三': 3, '四': 4, '五': 5, '六': 6, '七': 7, '八': 8, '九': 9, '十': 10, '十一': 11, '十二': 12 };
+function memSplitHotCold(auto, hotDays, nowTs) {
+  var days = memNum(hotDays, 365, 0, 36500);
+  if (!days) return { hot: (auto || []).slice(), cold: [] };
+  var now = nowTs || Date.now(), cutoff = now - days * 86400000, hot = [], cold = [];
+  (auto || []).forEach(function (m) {
+    var ts = memKey(m);
+    if (m.stage && ts > 0 && ts < cutoff) cold.push(m);
+    else hot.push(m);
+  });
+  return { hot: hot, cold: cold };
+}
+function memExtractYears(text, nowTs) {
+  var d = new Date(nowTs || Date.now()), cy = d.getFullYear(), set = {};
+  var ry = /(20\d{2})\s*年/g, my;
+  while ((my = ry.exec(text))) set[my[1]] = true;
+  if (/大前年/.test(text)) set[String(cy - 3)] = true;
+  else if (/前年/.test(text)) set[String(cy - 2)] = true;
+  if (/去年/.test(text)) set[String(cy - 1)] = true;
+  return Object.keys(set);
+}
+function memExtractMonths(text, nowTs) {
+  var d = new Date(nowTs || Date.now()), cy = d.getFullYear(), cm = d.getMonth() + 1, set = {};
+  function addYM(y, m) {
+    while (m <= 0) { m += 12; y--; }
+    while (m > 12) { m -= 12; y++; }
+    set[y + '-' + ('0' + m).slice(-2)] = true;
+  }
+  function relYear(pre, mo) {
+    if (pre === '去年') return cy - 1;
+    if (pre === '前年') return cy - 2;
+    if (pre === '大前年') return cy - 3;
+    if (pre === '今年') return cy;
+    return mo > cm ? cy - 1 : cy;
+  }
+  var r1 = /(?:(20\d{2})\s*年\s*|(去年|前年|大前年|今年)\s*)?(1[0-2]|0?[1-9])\s*月/g, m1;
+  while ((m1 = r1.exec(text))) {
+    var mo = Number(m1[3]), y = m1[1] ? Number(m1[1]) : relYear(m1[2], mo);
+    addYM(y, mo);
+  }
+  var r2 = /(?:(20\d{2})\s*年\s*|(去年|前年|大前年|今年)\s*)?(十二|十一|十|[一二三四五六七八九])\s*月/g, m2;
+  while ((m2 = r2.exec(text))) {
+    var mo2 = MEM_ZH_MON[m2[3]], y2 = m2[1] ? Number(m2[1]) : relYear(m2[2], mo2);
+    if (mo2) addYM(y2, mo2);
+  }
+  if (/上上个?月/.test(text)) addYM(cy, cm - 2);
+  else if (/上个?月/.test(text)) addYM(cy, cm - 1);
+  return Object.keys(set);
+}
+function memQueryTokens(text) {
+  var clean = String(text || '').toLowerCase().replace(/https?:\/\/\S+/g, ' ');
+  var seen = {}, out = [];
+  (clean.match(/[a-z0-9]{3,16}/g) || []).forEach(function (w) { if (!seen[w]) { seen[w] = 1; out.push(w); } });
+  (clean.match(/[\u4e00-\u9fff]{2,}/g) || []).forEach(function (seg) {
+    if (seg.length <= 4) { if (!MEM_STOP[seg] && !seen[seg]) { seen[seg] = 1; out.push(seg); } return; }
+    for (var i = 0; i <= seg.length - 2; i++) {
+      var g2 = seg.slice(i, i + 2);
+      if (!MEM_STOP[g2] && !seen[g2]) { seen[g2] = 1; out.push(g2); }
+      if (i <= seg.length - 3) {
+        var g3 = seg.slice(i, i + 3);
+        if (!MEM_STOP[g3] && !seen[g3]) { seen[g3] = 1; out.push(g3); }
+      }
+    }
+  });
+  return out.slice(0, 60);
+}
+function memRecallArchived(pool, recentMsgs, limit, nowTs) {
+  limit = memNum(limit, 3, 0, 8);
+  if (!limit || !pool || !pool.length || !recentMsgs || !recentMsgs.length) return [];
+  var recent = recentMsgs.filter(function (m) { return !m.hidden && m.type !== 'system' && m.type !== 'pat'; }).slice(-8);
+  var hay = recent.map(function (m) { return msgToText(m); }).join('\n'), hayLow = hay.toLowerCase();
+  if (!hayLow.trim()) return [];
+  var wantMonths = memExtractMonths(hay, nowTs);
+  var wantYears = memExtractYears(hay, nowTs);
+  var tokens = memQueryTokens(hay);
+  var scored = [];
+  pool.forEach(function (m) {
+    var txt = memText(m); if (!txt) return;
+    var txtLow = txt.toLowerCase(), sc = 0;
+    var ym = memMonthOf(m), yr = ym ? ym.slice(0, 4) : '';
+    if (ym && wantMonths.indexOf(ym) !== -1) sc += 5;
+    else if (yr && wantYears.indexOf(yr) !== -1) sc += (m.stage ? 5 : 4);
+    (Array.isArray(m.tags) ? m.tags : []).forEach(function (tg) {
+      var tl = String(tg || '').trim().toLowerCase();
+      if (tl.length >= 2 && hayLow.indexOf(tl) !== -1) sc += 4;
+    });
+    /* 兼容没有 tags 的老归档记忆：用最近聊天里的实词匹配正文 */
+    var tokHits = 0;
+    for (var i = 0; i < tokens.length && tokHits < 4; i++) {
+      if (txtLow.indexOf(tokens[i]) !== -1) { tokHits++; sc += 2; }
+    }
+    if (sc >= 4) scored.push({ m: m, sc: sc, ts: memKey(m) });
+  });
+  if (!scored.length) return [];
+  scored.sort(function (a, b) { return b.sc - a.sc || b.ts - a.ts; });
+  return scored.slice(0, limit).map(function (x) { return x.m; }).sort(function (a, b) { return memKey(a) - memKey(b); });
 }
 /* 固定信息的「已有」版本：已确认的那份，加上还没确认的草稿里更新的那几次（这样连续总结时不会互相覆盖） */
 function memProfilePrior(rows, cid) {
@@ -270,9 +387,10 @@ function buildSystem(ctx) {
     }).join('\n\n'));
   }
   /* 顺序固定：世界书 → 固定信息 → 手写记忆 → 过往记忆摘要 →（后面是聊天记录）。过往摘要明确标成「背景参考」，不是现在的对话 */
-  if (ctx.profile) L.push('# 固定信息（长期成立的事实：称呼、生日、喜好、忌口、约定、关系节点）\n' + ctx.profile);
+  if (ctx.profile) L.push('# 固定信息与关系里程碑（长期成立的事实与重要节点：称呼、生日、喜好、忌口、约定、重大经历）\n' + ctx.profile);
   if (ctx.manual && ctx.manual.length) L.push('# 手写记忆（一直成立，每次都要记得）\n' + ctx.manual.map(function (m) { return '- ' + memText(m); }).join('\n'));
   if (ctx.auto && ctx.auto.length) L.push('# 过往记忆摘要（背景参考：下面是已经发生过的事，按时间从早到晚。它们不是现在的对话，不要逐条复述，也不要把它们当成用户刚说的话；最近的聊天原话在后面）\n' + ctx.auto.map(memLine).join('\n'));
+  if (ctx.recalled && ctx.recalled.length) L.push('# 相关回忆（你刚才突然想起来的过往细节，与当前话题或提到的月份有关；自然接话即可，不要说「我查了记忆」）\n' + ctx.recalled.map(memLine).join('\n'));
   if (!D && !c.offlineMode && ctx.stickers && ctx.stickers.length) {
     L.push('# 可发送的表情包\n想发表情包时，单独占一行，写成 [表情包：名称]，名称必须从下面选一个，不要自己编：\n' +
       ctx.stickers.map(function (st) { return st.name; }).join('、'));
@@ -805,12 +923,13 @@ function sumIsBlock(e) { return !!(e && (e.refusal || /空内容|安全|SAFETY|P
 async function memSummarize(char, msgs, prior, level) {
   level = level || 1;
   var api = secondaryApi(), me = char.userNickname || '用户', her = char.realName || char.name;
-  var segMax = memNum(settings.segMax, 300, 100, 1500), prMax = memNum(settings.profileMax, 800, 200, 4000);
+  var segMax = memNum(settings.segMax, 450, 100, 1500), prMax = memNum(settings.profileMax, 1500, 200, 4000);
   var system = '你是聊天记忆整理助手，只做客观记录：不扮演任何角色，不评论，不抒情，不编造。\n' +
     '聊天双方是角色「' + her + '」和用户「' + me + '」。下面先给出【已有固定信息】（可能为空），再给出【新聊天记录】（每一天前面有一行「—— 日期 ——」）。\n' +
-    '请输出两部分，严格用下面两个标记开头，不要标题，不要其它文字：\n' +
-    '【本段摘要】用第三人称，以「' + her + '」「' + me + '」作主语，按时间顺序客观写出这段聊天里发生的事，一件事一句。必须保留：日期、人名地点物品等具体的词、做出的约定和承诺、计划、重要的决定、双方情绪的明显变化。不要写寒暄，不要写感想和评价。不超过 ' + segMax + ' 字。\n' +
-    '【固定信息】把新聊天里出现的、长期有效的信息并进已有固定信息，输出更新后的完整清单，每行一条，内容限于：称呼与昵称、生日与纪念日、喜好与厌恶、忌口与过敏、职业与作息、重要的人和关系、长期约定、双方关系的关键节点。新旧信息矛盾时以新的为准（删旧留新）；没有变化就原样照抄；确实什么都没有就只写「无」。不超过 ' + prMax + ' 字。' + sumGuardText(level);
+    '请输出三部分，严格用下面三个标记开头，不要标题，不要其它文字：\n' +
+    '【本段摘要】用第三人称，以「' + her + '」「' + me + '」作主语，按时间顺序客观写出这段聊天里发生的事，一件事一句。必须保留：日期、人名地点物品等具体的词、事情起因和结果、做出的约定和承诺、计划、重要的决定、双方情绪的明显变化。不要写寒暄，不要写感想和评价。不超过 ' + segMax + ' 字。\n' +
+    '【关键词】从本段聊天里提取 3 到 6 个以后回忆时可能会提到的具体词（如地点、礼物、人名、核心事件名，用顿号隔开，例如：海边、生日蛋糕、吵架和好）；没有具体事件就写「无」。\n' +
+    '【固定信息】把新聊天里出现的长期信息或重大关系里程碑（带日期，例如「10月14日确定关系」「11月3日一起去海边」）并进已有固定信息，输出更新后的完整清单，每行一条。内容包括：称呼与昵称、生日与纪念日、喜好与厌恶、忌口与过敏、职业与作息、重要的人和关系、长期约定、双方关系的重大里程碑。严禁随意删掉已有清单里的旧事实或旧里程碑，只有新旧明确矛盾时才替换；没有变化就原样照抄；确实什么都没有就只写「无」。不超过 ' + prMax + ' 字。' + sumGuardText(level);
   var out = (await callLLM({ base: api.base, key: api.key, model: api.model, temperature: memNum(settings.memTemp, 0.2, 0, 1), system: system,
     messages: [{ role: 'user', content: '【已有固定信息】\n' + (sumSanitize(prior || '', level) || '（空）') + '\n\n【新聊天记录】\n' + sumSanitize(memTranscript(msgs, char), level) }], stream: false })).trim();
   if (!out) { var e0 = new Error('总结返回了空内容'); e0.refusal = true; throw e0; }
@@ -840,10 +959,10 @@ async function memSummarizeSafe(char, msgs, prior) {
 async function memMerge(char, picks, target) {
   var api = secondaryApi(), me = char.userNickname || '用户', her = char.realName || char.name;
   var system = '你是聊天记忆整理助手，只做客观整理：不扮演任何角色，不评论，不抒情，不编造。\n' +
-    '下面是「' + her + '」和「' + me + '」之间按时间从早到晚排列的几段记忆摘要，请合并成一份更精简的摘要：\n' +
-    '1. 第三人称，保持时间顺序，每件事尽量保留日期。\n' +
-    '2. 保留：具体事件、约定和承诺、重要决定、人名地点物品、情绪的转折。\n' +
-    '3. 合并重复内容，删掉寒暄和琐碎细节；越早的内容可以越概括。\n' +
+    '下面是「' + her + '」和「' + me + '」之间按时间从早到晚排列的几段记忆摘要，请整理成一份条理清晰的阶段纪要：\n' +
+    '1. 第三人称，严格按时间顺序，每件独立的事都保留日期（几月几日），不要把不同日期的多件大事糊成笼统的一句话。\n' +
+    '2. 保留：具体事件与起因结果、约定和承诺、重要决定、人名地点物品、情绪转折与关系变化。\n' +
+    '3. 只合并同一件事的重复铺垫，删掉纯寒暄和无意义的琐碎对话。\n' +
     '4. 不写感想和评价，不添加原文没有的内容。\n' +
     '5. 总长度不超过 ' + target + ' 字。只输出整理后的正文，不要标题和解释。';
   var body = picks.map(function (m) { return '【' + (memLabel(m) || '日期不详') + '】' + memText(m); }).join('\n\n');
@@ -1005,7 +1124,7 @@ function stripExtraFormat(text) {
 }
 
 /* 导出给测试用 */
-if (typeof module !== 'undefined') module.exports = { stripThinking: stripThinking, stripNakedThinking: stripNakedThinking, stripExtraFormat: stripExtraFormat, extractMusicCmd: extractMusicCmd, extractMoments: extractMoments, cleanModelText: cleanModelText, parseStatusBody: parseStatusBody, extractStatus: extractStatus, extractThought: extractThought, offlineRules: offlineRules, triggeredEntries: triggeredEntries, buildSystem: buildSystem, buildDepth: buildDepth, memForPrompt: memForPrompt, memCollect: memCollect, parseMemOut: parseMemOut, memIsRefusal: memIsRefusal, sumSanitize: sumSanitize, memLabel: memLabel, memLine: memLine, memProfilePrior: memProfilePrior, memTranscript: memTranscript, ctxParams: ctxParams, muRulesText: muRulesText, muStateText: muStateText, msgToText: msgToText, toApiMessages: toApiMessages, splitReply: splitReply, parseThought: parseThought, openaiUrl: openaiUrl, stickerPool: stickerPool, sampleStickers: sampleStickers, parseReplyLines: parseReplyLines, findSticker: findSticker };
+if (typeof module !== 'undefined') module.exports = { stripThinking: stripThinking, stripNakedThinking: stripNakedThinking, stripExtraFormat: stripExtraFormat, extractMusicCmd: extractMusicCmd, extractMoments: extractMoments, cleanModelText: cleanModelText, parseStatusBody: parseStatusBody, extractStatus: extractStatus, extractThought: extractThought, offlineRules: offlineRules, triggeredEntries: triggeredEntries, buildSystem: buildSystem, buildDepth: buildDepth, memForPrompt: memForPrompt, memCollect: memCollect, parseMemOut: parseMemOut, memRecallArchived: memRecallArchived, memSplitHotCold: memSplitHotCold, memExtractYears: memExtractYears, memExtractMonths: memExtractMonths, memMonth: memMonth, memMonthOf: memMonthOf, memIsRefusal: memIsRefusal, sumSanitize: sumSanitize, memLabel: memLabel, memLine: memLine, memProfilePrior: memProfilePrior, memTranscript: memTranscript, ctxParams: ctxParams, muRulesText: muRulesText, muStateText: muStateText, msgToText: msgToText, toApiMessages: toApiMessages, splitReply: splitReply, parseThought: parseThought, openaiUrl: openaiUrl, stickerPool: stickerPool, sampleStickers: sampleStickers, parseReplyLines: parseReplyLines, findSticker: findSticker };
 
 /* ---------- ⑤ 界面 ---------- */
 var $ = function (id) { return document.getElementById(id); };
@@ -3259,7 +3378,11 @@ async function buildPrompt(char) {
       entries.push({ book: b.name || '世界书', title: e.title || '', content: String(e.content), always: true });
     });
   });
-  var mem = memForPrompt(await memLoad(char.id));
+  var allMemRows = await memLoad(char.id), nowMemTs = Date.now();
+  var mem = memForPrompt(allMemRows);
+  var memSplit = memSplitHotCold(mem.auto, settings.memHotDays, nowMemTs);
+  var recallPool = memSplit.cold.concat(memCollect(allMemRows).archived);
+  var recalled = memRecallArchived(recallPool, history, settings.memRecallMax, nowMemTs);
   var thought = null;
   if (char.injectThought) {
     var th = (await dbAllWithKeys('thoughts')).map(function (r) { return r.value; }).filter(function (t) { return t.characterId === char.id; }).sort(function (a, b) { return b.ts - a.ts; })[0];
@@ -3282,7 +3405,7 @@ async function buildPrompt(char) {
   var muCtx = await muPromptCtx(char);   /* 一起听：只有绑定了这个角色才有 */
   var pool = stickerPool(await dbAll('stickers'), char.stickerCategoryIds);
   var shown = sampleStickers(pool, settings.stickerPromptLimit);
-  var sctx = { gap: gap, char: char, settings: settings, entries: entries, profile: mem.profile, manual: mem.manual, auto: mem.auto.slice(), stickers: shown, thought: thought, preset: preset, wantThought: wantThought, momentsText: moCtx ? moCtx.text : '', periodText: char.periodOn ? periodPromptText() : '', watchText: pwCtx ? pwCtx.text : '', musicText: muCtx ? muRulesText(muCtx) : '', musicState: muCtx ? muStateText(muCtx) : '', voice: audioUsed ? 'audio' : hasVoice, dictate: dictIds.length, changes: changes, now: Date.now(), depth: true };
+  var sctx = { gap: gap, char: char, settings: settings, entries: entries, profile: mem.profile, manual: mem.manual, auto: memSplit.hot.slice(), recalled: recalled.slice(), stickers: shown, thought: thought, preset: preset, wantThought: wantThought, momentsText: moCtx ? moCtx.text : '', periodText: char.periodOn ? periodPromptText() : '', watchText: pwCtx ? pwCtx.text : '', musicText: muCtx ? muRulesText(muCtx) : '', musicState: muCtx ? muStateText(muCtx) : '', voice: audioUsed ? 'audio' : hasVoice, dictate: dictIds.length, changes: changes, now: Date.now(), depth: true };
   var system = buildSystem(sctx), depthText = '', trim = null;
   /* 总 token 控制（设置里的开关，默认关）：估算 系统提示 + 背景资料 + 聊天记录，超过上限就先少带最早的过往摘要，再减最早的聊天记录（至少留 10 条）；角色设定和最新的消息永远不动 */
   if (settings.tokBudgetOn) {
@@ -3292,12 +3415,13 @@ async function buildPrompt(char) {
     var calc = function () { return estTokens(system) + histTok; };
     var tot = calc(), dMem = 0, dRows = 0;
     while (tot > budget && sctx.auto.length) { sctx.auto.shift(); dMem++; system = buildSystem(sctx); tot = calc(); }
+    while (tot > budget && sctx.recalled.length) { sctx.recalled.pop(); dMem++; system = buildSystem(sctx); tot = calc(); }
     while (tot > budget && apiMsgs.length > 10) { histTok -= estApiMsg(apiMsgs.shift()); dRows++; tot = calc(); }
     trim = { budget: budget, total: tot, mem: dMem, rows: dRows, over: tot > budget };
   }
   /* 背景资料全部在 system 中，不再向聊天记录插入额外消息 */
   var depthIdx = -1;
-  return { system: system, depthText: '', depthIdx: depthIdx, watchTs: pwCtx ? pwCtx.ts : 0, messages: apiMsgs, pool: pool, wantThought: wantThought, momentIds: moCtx ? moCtx.ids : null, musicOn: !!muCtx, dictIds: dictIds, stats: { history: history.length, entries: entries.length, memories: mem.manual.length + sctx.auto.length, stickers: shown.length, profile: mem.profile.length }, trim: trim };
+  return { system: system, depthText: '', depthIdx: depthIdx, watchTs: pwCtx ? pwCtx.ts : 0, messages: apiMsgs, pool: pool, wantThought: wantThought, momentIds: moCtx ? moCtx.ids : null, musicOn: !!muCtx, dictIds: dictIds, stats: { history: history.length, entries: entries.length, memories: mem.manual.length + sctx.auto.length + sctx.recalled.length, recalled: sctx.recalled.length, stickers: shown.length, profile: mem.profile.length }, trim: trim };
 }
 
 /* 点「等回复」= 发一次请求。按钮永远可点：后台慢时可以再点一次，
@@ -3792,8 +3916,16 @@ async function memLoad(cid) {
 async function memCompressApply(char, picks, text) {
   var starts = picks.map(function (m) { return Number(m.from) || Number(m.ts) || 0; }).filter(Boolean);
   var unknown = picks.some(function (m) { return m.stage && !(Number(m.from) > 0); });
+  var fromTs = unknown || !starts.length ? 0 : Math.min.apply(null, starts), toTs = Math.max.apply(null, picks.map(memKey));
+  var tagSeen = {}, mergedTags = [];
+  picks.forEach(function (m) {
+    (Array.isArray(m.tags) ? m.tags : []).forEach(function (tg) {
+      var k = String(tg || '').trim().toLowerCase();
+      if (k && !tagSeen[k] && mergedTags.length < 16) { tagSeen[k] = 1; mergedTags.push(String(tg).trim()); }
+    });
+  });
   var stage = { id: uid('mem'), characterId: char.id, kind: 'summary', stage: true, content: text, ts: Date.now(),
-    from: unknown || !starts.length ? 0 : Math.min.apply(null, starts), to: Math.max.apply(null, picks.map(memKey)), merged: picks.map(function (m) { return m.id; }) };
+    from: fromTs, to: toTs, month: memMonth(fromTs || toTs), tags: mergedTags, merged: picks.map(function (m) { return m.id; }) };
   picks.forEach(function (m) { m.archived = true; m.mergedInto = stage.id; });
   await dbBulkPut('memories', [stage].concat(picks));
   return stage;
@@ -3813,23 +3945,32 @@ async function memConfirm(m) {
   }
   delete m.pending; delete m.profile; await dbPut('memories', m);
 }
-/* 过往摘要攒太多（超过设置里的字数）就把最早的几条合并：最新 3 条不动；每次最多合并两轮；失败了不影响总结本身，30 分钟后再试 */
+/* 分层合并：只合并未压过的分段摘要（seg），已经封存的阶段/月度摘要（stage）永不二次重压！最新 3 条分段不动；优先按同一自然月打包 */
 async function memAutoCompress(char) {
   if (settings.memAutoCompress === false || compBusy[char.id]) return;
   if (compBlocked[char.id] && Date.now() - compBlocked[char.id] < 30 * 60 * 1000) return;
   compBusy[char.id] = true;
   try {
     for (var pass = 0; pass < 2; pass++) {
-      var auto = memCollect(await memLoad(char.id)).auto, at = memNum(settings.memCompressAt, 6000, 1000, 100000), total = memChars(auto);
-      if (total <= at) break;
-      var cand = auto.slice(0, Math.max(0, auto.length - MEM_KEEP_NEWEST)); if (cand.length < 2) break;
-      var picks = [], cum = 0;
-      for (var i = 0; i < cand.length; i++) { picks.push(cand[i]); cum += memText(cand[i]).length; if (cum >= total * 0.5 && picks.length >= 2) break; }
-      var target = Math.min(memNum(settings.memStageMax, 1500, 300, 6000), Math.max(300, Math.round(cum * 0.45)));
+      var auto = memCollect(await memLoad(char.id)).auto, at = memNum(settings.memCompressAt, 8000, 1000, 100000);
+      var segs = auto.filter(function (m) { return !m.stage; });
+      var segTotal = memChars(segs), total = memChars(auto);
+      var cand = segs.slice(0, Math.max(0, segs.length - MEM_KEEP_NEWEST));
+      if (cand.length < 2) break;
+      if (segTotal <= at && !(total > at && cand.length >= 4)) break;
+      var firstMonth = memMonthOf(cand[0]), picks = [], cum = 0;
+      for (var i = 0; i < cand.length; i++) {
+        var sameMon = firstMonth && memMonthOf(cand[i]) === firstMonth;
+        if (picks.length >= 2 && !sameMon && (cum >= segTotal * 0.45 || picks.length >= 6)) break;
+        if (picks.length >= 8) break;
+        picks.push(cand[i]); cum += memText(cand[i]).length;
+      }
+      if (picks.length < 2) break;
+      var target = Math.min(memNum(settings.memStageMax, 1500, 300, 6000), Math.max(400, Math.round(cum * 0.6)));
       var text = await memMerge(char, picks, target);
-      if (text.length > cum * 0.9) throw new Error('压缩结果没有变短，已放弃');
+      if (text.length > cum * 0.95) throw new Error('压缩结果没有变短，已放弃');
       await memCompressApply(char, picks, text);
-      toast('旧记忆已自动合并（' + picks.length + ' 条 → 1 条，原条目已归档）');
+      toast('分段记忆已封存为阶段摘要（' + picks.length + ' 条 → 1 条，原细节已进归档库可按需唤起）');
     }
   } catch (e) {
     compBlocked[char.id] = Date.now();
@@ -3852,8 +3993,10 @@ async function renderMemory() {
   var ch = cur; $('mem-title').textContent = ch.name + ' · 记忆';
   var rows = await memLoad(ch.id); if (!cur || cur.id !== ch.id) return;
   var C = memCollect(rows), body = $('mem-body'); body.innerHTML = '';
-  var at = memNum(settings.memCompressAt, 6000, 1000, 100000);
-  body.appendChild(h('div', { class: 'group-title', text: '每次都会带给 TA：固定信息 + 手写记忆 + 过往摘要（按时间从早到晚）。过往摘要现在共 ' + C.auto.length + ' 条 ' + memChars(C.auto) + ' 字，超过 ' + at + ' 字会自动把最早的几条合并（原条目归档，不删）。' }));
+  var at = memNum(settings.memCompressAt, 8000, 1000, 100000), sp = memSplitHotCold(C.auto, settings.memHotDays, Date.now());
+  var hotSet = {}; sp.hot.forEach(function (x) { hotSet[x.id] = 1; });
+  var segCnt = C.auto.filter(function (m) { return !m.stage; }).length, stgCnt = C.auto.length - segCnt;
+  body.appendChild(h('div', { class: 'group-title', text: '常驻带给 TA：固定信息 + 手写记忆 + 近 1 年过往摘要（常驻 ' + sp.hot.length + ' 条 ' + memChars(sp.hot) + ' 字' + (sp.cold.length ? '，已转冷 ' + sp.cold.length + ' 条' : '') + '；阶段 ' + stgCnt + ' + 分段 ' + segCnt + '）。满 1 年的阶段摘要会自动转冷省 token，聊到「去年/具体年份月份」或关键词时自动唤起。' }));
   var pg = h('div', { class: 'group' });
   pg.appendChild(h('div', { class: 'item', onclick: function () { editProfile(ch); } },
     h('div', { class: 't' }, h('b', { text: '固定信息' }), h('span', { class: 'badge on', text: '每次都带' })),
@@ -3874,12 +4017,12 @@ async function renderMemory() {
   }
   if (C.auto.length) {
     var ag = h('div', { class: 'group' });
-    C.auto.slice().reverse().forEach(function (m) { ag.appendChild(memItem(m, [[memTypeName(m), m.stage ? 'acc' : ''], ['每次都带', 'on']])); });
+    C.auto.slice().reverse().forEach(function (m) { ag.appendChild(memItem(m, [[memTypeName(m), m.stage ? 'acc' : ''], hotSet[m.id] ? ['每次都带', 'on'] : ['满1年转冷·按需唤起']])); });
     body.appendChild(ag);
   }
   if (!C.manual.length && !C.auto.length && !C.pending.length) body.appendChild(h('div', { class: 'empty', text: '还没有记忆。点「总结」手动生成，或在角色设置里开启自动总结。' }));
   if (C.archived.length) {
-    body.appendChild(h('div', { class: 'group-title', style: 'cursor:pointer', text: (memShowArchived ? '▾ ' : '▸ ') + '已归档 ' + C.archived.length + ' 条（被合并掉的原条目，不会带给 TA；点一下展开/收起）', onclick: function () { memShowArchived = !memShowArchived; renderMemory(); } }));
+    body.appendChild(h('div', { class: 'group-title', style: 'cursor:pointer', text: (memShowArchived ? '▾ ' : '▸ ') + '已归档细节库 ' + C.archived.length + ' 条（平时不占字数，聊到相关词或月份时自动唤起；点一下展开/收起）', onclick: function () { memShowArchived = !memShowArchived; renderMemory(); } }));
     if (memShowArchived) { var rg = h('div', { class: 'group' }); C.archived.slice().reverse().forEach(function (m) { rg.appendChild(memItem(m, [['已归档'], [memTypeName(m)]])); }); body.appendChild(rg); }
   }
 }
@@ -3972,7 +4115,7 @@ async function summarizeNow(char, silent, force) {
     var rows = await memLoad(char.id), prior = memProfilePrior(rows, char.id);
     var sm = await memSummarizeSafe(char, batch, prior);   /* 只请求这 1 次 */
     var now = Date.now(), last = batch[batch.length - 1].ts, changed = sm.profile != null && sm.profile !== prior;
-    var rec = { id: uid('mem'), characterId: char.id, kind: 'summary', seg: true, content: sm.seg, ts: now, from: batch[0].ts, to: last, n: batch.length };
+    var rec = { id: uid('mem'), characterId: char.id, kind: 'summary', seg: true, content: sm.seg, tags: sm.tags || [], month: memMonth(batch[0].ts), ts: now, from: batch[0].ts, to: last, n: batch.length };
     if (settings.memConfirm) { rec.pending = true; if (changed) rec.profile = sm.profile; }
     else if (changed) await dbPut('memories', { id: 'profile-' + char.id, characterId: char.id, kind: 'profile', content: sm.profile, ts: now, srcTs: now });
     await dbPut('memories', rec);
@@ -4003,13 +4146,14 @@ async function maybeAutoSummarize(char) {
     if (c0.older.length >= c0.P.S) runSummary(char, true);   /* 溢出窗口的原话攒够一个步长，才静默总结 */
   } catch (e) { toast('自动总结检查失败：' + e.message.slice(0, 60)); }
 }
-/* 精炼 = 手动二次压缩：把现在所有的过往摘要合并成一份，先给你看结果，确认才生效；原条目只是归档 */
+/* 精炼 = 手动封存：只合并还没压过的分段摘要，已封存的阶段/月度摘要不再反复重压；原条目进入归档细节库 */
 $('b-mem-refine').onclick = async function () {
-  var ch = cur, picks = memCollect(await memLoad(ch.id)).auto;
-  if (picks.length < 2) { toast('过往摘要太少，不需要精炼'); return; }
+  var ch = cur, allAuto = memCollect(await memLoad(ch.id)).auto;
+  var picks = allAuto.filter(function (m) { return !m.stage; });
+  if (picks.length < 2) { toast('没有需要合并的分段摘要（已封存的阶段摘要不会重复压缩）'); return; }
   var total = memChars(picks);
-  var inp = h('input', { type: 'number', value: Math.min(memNum(settings.memStageMax, 1500, 300, 6000), Math.max(300, Math.round(total / 3))), style: 'width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg)' });
-  openSheet([h('h3', { text: '精炼记忆' }), h('div', { class: 'hint', style: 'color:var(--sub);font-size:13px;margin-bottom:8px', text: '把现在的 ' + picks.length + ' 条过往摘要（共 ' + total + ' 字）合并成一份。先给你看结果，确认后才生效；原来的几条只是归档，不会删除，可以在合并摘要上点「撤销合并」恢复。目标字数：' }), inp,
+  var inp = h('input', { type: 'number', value: Math.min(memNum(settings.memStageMax, 1500, 300, 6000), Math.max(400, Math.round(total * 0.6))), style: 'width:100%;border:1px solid var(--line);border-radius:8px;padding:8px;background:var(--bg)' });
+  openSheet([h('h3', { text: '精炼分段摘要' }), h('div', { class: 'hint', style: 'color:var(--sub);font-size:13px;margin-bottom:8px', text: '只合并还没封存过的 ' + picks.length + ' 条分段摘要（共 ' + total + ' 字），之前已经封存的月度/阶段摘要不会被反复重压。原来的几条会进归档细节库，聊到时仍可自动唤起。目标字数：' }), inp,
     h('div', { class: 'btn-row', style: 'margin-top:10px' },
       h('button', { class: 'btn primary', text: '开始精炼', onclick: async function () {
         var target = memNum(inp.value, 1500, 100, 8000); closeSheet(); toast('正在精炼…');
@@ -4814,11 +4958,13 @@ function buildSettingsBase() {
 
   body.appendChild(h('div', { class: 'group-title', text: '记忆与总结（自动总结会在后台单独发请求，用「副 API」；没填副 API 就用主 API）' }));
   body.appendChild(h('div', { class: 'group' },
-    txt('segMax', '每段摘要的字数上限', 'number', '300', '每次总结写出的「本段摘要」最多多少字。按次计费可以放宽到 400–600，细节更多'),
-    txt('profileMax', '固定信息的字数上限', 'number', '800', '称呼、生日、喜好、忌口、约定这类长期有效的事实，每次总结时更新，永远不被压缩'),
-    txt('memCompressAt', '过往摘要攒到多少字就自动合并', 'number', '6000', '所有分段摘要加起来超过这个字数，就把最早的几条合并成 1 条（多发 1 次请求）。原来的几条只是归档，不删，可以在记忆页撤销合并'),
-    txt('memStageMax', '合并后的摘要字数上限', 'number', '1500'),
-    sw('memAutoCompress', '超过字数自动合并旧摘要', '关掉后摘要只增不减，需要时自己点记忆页的「精炼」'),
+    txt('segMax', '每段摘要的字数上限', 'number', '450', '每次总结写出的「本段摘要」最多多少字。按次计费可以放宽到 450–600，细节更多'),
+    txt('profileMax', '固定信息与里程碑的字数上限', 'number', '1500', '称呼、生日、喜好、忌口、长期约定与重要关系里程碑，每次总结时增量更新，永远不被压缩'),
+    txt('memCompressAt', '分段摘要攒到多少字就自动封存', 'number', '8000', '只把还没压过的旧分段按月份打包成阶段摘要（多发 1 次请求），已封存的阶段摘要永不二次重压；原条目进入归档细节库，聊到时自动唤起'),
+    txt('memStageMax', '封存后的阶段摘要字数上限', 'number', '1500'),
+    sw('memAutoCompress', '超过字数自动封存旧分段', '只封存未合并的分段摘要，不会把 10 月/11 月已封存的阶段摘要反复压扁'),
+    txt('memHotDays', '阶段摘要常驻天数（超期自动转冷）', 'number', '365', '默认 365 天（1 年）。1 年内的阶段摘要每次都带；超过 1 年自动转冷不占 token，聊到「去年」「前年」「具体年份/月份」或关键词时自动唤起。填 0 = 永久常驻'),
+    txt('memRecallMax', '聊天时最多自动唤起几条冷记忆/归档细节', 'number', '3', '聊到旧话题关键词、跨年词（如「去年10月」「2025年」）或月份时，自动从转冷阶段摘要与归档细节库捞回最相关的几条（纯本地匹配，不额外花请求）。填 0 关闭'),
     sw('memConfirm', '总结后先让我确认', '开启后，新生成的摘要先放进记忆页的「待确认」，你点确认才会带给角色；确认前不会影响聊天。默认关'),
     txt('memTemp', '总结的温度', 'number', '0.2', '越低越只写事实、越不爱发挥。建议 0–0.3'),
     txt('sumWords', '总结脱敏：额外敏感词', 'text', '用逗号分隔', '发给总结模型之前，这些词会被替换成「亲密互动」。程序里已内置一份常见词表，这里补你自己遇到过被拦的词'),
