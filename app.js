@@ -2529,6 +2529,12 @@ function showMsgPop(items, anchor) {
 function fmtDur(s) { return Math.max(1, Math.round(s || 0)) + '″'; }
 var vAudio = null, vBtn = null;
 var vCtxSrc = null;
+function setVoicePlaying(btn, on) {
+  if (!btn) return;
+  btn.textContent = on ? '‖' : '▶';
+  var bub = btn.closest && btn.closest('.bubble.vmsg');
+  if (bub) bub.classList.toggle('playing', !!on);
+}
 function stopCtxVoice() { if (vCtxSrc) { var oldSrc = vCtxSrc; try { vCtxSrc.onended = null; vCtxSrc.stop(); } catch (e) {} vCtxSrc = null; muRelease(oldSrc); } }
 /* <audio> 播不了时，退一步：自己解码再用 WebAudio 播 */
 async function playViaContext(src, btn) {
@@ -2537,18 +2543,19 @@ async function playViaContext(src, btn) {
   var u8; if (mm) { var bin = atob(mm[1]); u8 = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i); } else u8 = new Uint8Array(await (await fetch(src)).arrayBuffer());
   var buf = await new Promise(function (res, rej) { var p = ac.decodeAudioData(u8.buffer, res, rej); if (p && p.catch) p.catch(rej); });
   stopCtxVoice(); var node = ac.createBufferSource(); node.buffer = buf; node.connect(ac.destination);
-  node.onended = function () { btn.textContent = '▶'; try { ac.close(); } catch (e) {} if (vCtxSrc === node) vCtxSrc = null; muRelease(node); };
-  muHold(node); vCtxSrc = node; vBtn = btn; btn.textContent = '⏸'; node.start();
+  node.onended = function () { setVoicePlaying(btn, false); try { ac.close(); } catch (e) {} if (vCtxSrc === node) vCtxSrc = null; muRelease(node); };
+  muHold(node); vCtxSrc = node; vBtn = btn; setVoicePlaying(btn, true); node.start();
 }
 function toggleVoice(btn, src) {
-  if (vCtxSrc && vBtn === btn) { stopCtxVoice(); btn.textContent = '▶'; return; }
-  if (vAudio && vBtn === btn && !vAudio.paused) { vAudio.pause(); btn.textContent = '▶'; return; }
-  if (vAudio) { vAudio.pause(); if (vBtn) vBtn.textContent = '▶'; }
+  if (vCtxSrc && vBtn === btn) { stopCtxVoice(); setVoicePlaying(btn, false); return; }
+  if (vAudio && vBtn === btn && !vAudio.paused) { vAudio.pause(); setVoicePlaying(btn, false); return; }
+  if (vAudio) { vAudio.pause(); setVoicePlaying(vBtn, false); }
+  if (vCtxSrc && vBtn) setVoicePlaying(vBtn, false);
   stopCtxVoice();
-  vAudio = new Audio(src); vBtn = btn; btn.textContent = '⏸';
-  vAudio.onended = function () { btn.textContent = '▶'; };
+  vAudio = new Audio(src); vBtn = btn; setVoicePlaying(btn, true);
+  vAudio.onended = function () { setVoicePlaying(btn, false); };
   vAudio.play().catch(function () {
-    playViaContext(src, btn).catch(function () { btn.textContent = '▶'; toast('播放失败：这段音频格式手机浏览器解不开，换成 mp3/m4a/wav 试试'); });
+    playViaContext(src, btn).catch(function () { setVoicePlaying(btn, false); toast('播放失败：这段音频格式手机浏览器解不开，换成 mp3/m4a/wav 试试'); });
   });
 }
 /* 根据音量、停顿、语速粗略估一个语气提示（不是真的听出情绪，只是给模型的参考；情绪主要还是靠文字内容） */
@@ -2910,7 +2917,7 @@ function ttsStop() {
 async function speakVoice(btn, text, bub) {
   if (ttsAudio && ttsBtn === btn && ttsAudio.src) {
     if (!ttsAudio.paused) { ttsAudio.pause(); btn.textContent = '▶'; if (bub) bub.classList.remove('playing'); return; }
-    if (!ttsAudio.ended) { ttsAudio.play(); btn.textContent = '⏸'; if (bub) bub.classList.add('playing'); return; }
+    if (!ttsAudio.ended) { ttsAudio.play(); btn.textContent = '‖'; if (bub) bub.classList.add('playing'); return; }
   }
   var c = ttsCfg();
   if (!c.url || !c.key || !c.voice) { iosAlert('还没配置语音', '请到「设置 → 语音合成（TTS）」填好接口地址、密钥和音色 ID 并保存。'); return; }
@@ -2924,7 +2931,7 @@ async function speakVoice(btn, text, bub) {
     ttsAudio = a; ttsBtn = btn; ttsBub = bub || null;
     a.onended = a.onerror = function () { btn.textContent = '▶'; if (bub) bub.classList.remove('playing', 'loading'); };
     await a.play();
-    btn.textContent = '⏸'; if (bub) { bub.classList.remove('loading'); bub.classList.add('playing'); }
+    btn.textContent = '‖'; if (bub) { bub.classList.remove('loading'); bub.classList.add('playing'); }
   } catch (e) {
     btn.textContent = '▶'; if (bub) bub.classList.remove('playing', 'loading');
     iosAlert('语音合成失败', e.message || String(e));
