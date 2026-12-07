@@ -372,53 +372,57 @@ function fmtTime(ts, tz) {
   catch (e) { return new Date(ts).toLocaleString('zh-CN', { hour12: false }); }
 }
 
-function buildSystem(ctx) {
+function buildSystemSections(ctx) {
   var c = ctx.char, s = ctx.settings, L = [], D = false;   /* D：易变的背景（世界书/心声/时间/听歌/手机动态…）不放这里，放到 buildDepth 里紧贴最新消息 */
-  L.push('你正在扮演「' + (c.realName || c.name) + '」，' + (c.offlineMode ? '和用户面对面相处。' : '通过手机和用户聊天。'));
-    L.push('# 角色在线状态\n需要更新角色状态时，在回复最末尾另起一行写 <状态>类型｜短描述</状态>（类型只能是 在线、忙碌、离开、睡觉 之一，短描述不超过 16 字）。状态不必每次改变，只在符合当前情境时更新；不要把状态信息写进聊天正文。');
-  if (c.persona) L.push('# 角色设定\n' + c.persona);
+  function push(name, text) { L.push({ name: name, text: text }); }
+  push('开头（身份说明）', '你正在扮演「' + (c.realName || c.name) + '」，' + (c.offlineMode ? '和用户面对面相处。' : '通过手机和用户聊天。'));
+  push('角色在线状态', '# 角色在线状态\n需要更新角色状态时，在回复最末尾另起一行写 <状态>类型｜短描述</状态>（类型只能是 在线、忙碌、离开、睡觉 之一，短描述不超过 16 字）。状态不必每次改变，只在符合当前情境时更新；不要把状态信息写进聊天正文。');
+  if (c.persona) push('角色设定', '# 角色设定\n' + c.persona);
   var me = [];
   if (c.userNickname) me.push('你称呼用户为：' + c.userNickname);
   if (c.userPersona) me.push(c.userPersona);
-  if (me.length) L.push('# 用户\n' + me.join('\n'));
+  if (me.length) push('用户', '# 用户\n' + me.join('\n'));
   if (ctx.entries && ctx.entries.length) {
-    L.push('# 世界书（已挂载的全部设定；每次回复均需遵守）\n' + ctx.entries.map(function (e) {
+    push('世界书', '# 世界书（已挂载的全部设定；每次回复均需遵守）\n' + ctx.entries.map(function (e) {
       return '【' + (e.title || e.book) + '】\n' + e.content;
     }).join('\n\n'));
   }
   /* 顺序固定：世界书 → 固定信息 → 手写记忆 → 过往记忆摘要 →（后面是聊天记录）。过往摘要明确标成「背景参考」，不是现在的对话 */
-  if (ctx.profile) L.push('# 固定信息与关系里程碑（长期成立的事实与重要节点：称呼、生日、喜好、忌口、约定、重大经历）\n' + ctx.profile);
-  if (ctx.manual && ctx.manual.length) L.push('# 手写记忆（一直成立，每次都要记得）\n' + ctx.manual.map(function (m) { return '- ' + memText(m); }).join('\n'));
-  if (ctx.auto && ctx.auto.length) L.push('# 过往记忆摘要（背景参考：下面是已经发生过的事，按时间从早到晚。它们不是现在的对话，不要逐条复述，也不要把它们当成用户刚说的话；最近的聊天原话在后面）\n' + ctx.auto.map(memLine).join('\n'));
-  if (ctx.recalled && ctx.recalled.length) L.push('# 相关回忆（你刚才突然想起来的过往细节，与当前话题或提到的月份有关；自然接话即可，不要说「我查了记忆」）\n' + ctx.recalled.map(memLine).join('\n'));
+  if (ctx.profile) push('固定信息与关系里程碑', '# 固定信息与关系里程碑（长期成立的事实与重要节点：称呼、生日、喜好、忌口、约定、重大经历）\n' + ctx.profile);
+  if (ctx.manual && ctx.manual.length) push('手写记忆', '# 手写记忆（一直成立，每次都要记得）\n' + ctx.manual.map(function (m) { return '- ' + memText(m); }).join('\n'));
+  if (ctx.auto && ctx.auto.length) push('过往记忆摘要', '# 过往记忆摘要（背景参考：下面是已经发生过的事，按时间从早到晚。它们不是现在的对话，不要逐条复述，也不要把它们当成用户刚说的话；最近的聊天原话在后面）\n' + ctx.auto.map(memLine).join('\n'));
+  if (ctx.recalled && ctx.recalled.length) push('相关回忆', '# 相关回忆（你刚才突然想起来的过往细节，与当前话题或提到的月份有关；自然接话即可，不要说「我查了记忆」）\n' + ctx.recalled.map(memLine).join('\n'));
   if (!D && !c.offlineMode && ctx.stickers && ctx.stickers.length) {
-    L.push('# 可发送的表情包\n想发表情包时，单独占一行，写成 [表情包：名称]，名称必须从下面选一个，不要自己编：\n' +
+    push('可发送的表情包', '# 可发送的表情包\n想发表情包时，单独占一行，写成 [表情包：名称]，名称必须从下面选一个，不要自己编：\n' +
       ctx.stickers.map(function (st) { return st.name; }).join('、'));
   }
   if (!D && ctx.thought) {
-    L.push('# 你此刻的内心（只有你自己知道，不要直接念出来，但要让言行和它保持一致）\n心声：' + ctx.thought.heartfeltVoice + (ctx.thought.randomJottings ? '\n散记：' + ctx.thought.randomJottings : ''));
+    push('你此刻的内心', '# 你此刻的内心（只有你自己知道，不要直接念出来，但要让言行和它保持一致）\n心声：' + ctx.thought.heartfeltVoice + (ctx.thought.randomJottings ? '\n散记：' + ctx.thought.randomJottings : ''));
   }
-  if (D && c.timeAware !== false) L.push('# 时间感\n对话里「[间隔 …]」是两条消息之间隔了多久，仅供你感知时间，不要念出来。当前时间会放在最新消息前面的「背景资料」里。');
+  if (D && c.timeAware !== false) push('时间感', '# 时间感\n对话里「[间隔 …]」是两条消息之间隔了多久，仅供你感知时间，不要念出来。当前时间会放在最新消息前面的「背景资料」里。');
   else if (c.timeAware !== false) {
     var tl = '# 当前时间\n' + fmtTime(ctx.now, c.timeZone) + '（' + weekPart(ctx.now, c.timeZone) + '）';
     if (ctx.gap > 10 * 60 * 1000) tl += '\n距离你上一次回复已经过去了 ' + fmtGap(ctx.gap) + '。请按这个时间感来说话（比如隔了很久会问候、半夜会说该睡了、饭点会提吃饭），自然就好，不要机械地报时。';
     tl += '\n对话里「[间隔 …]」是两条消息之间隔了多久，仅供你感知时间，不要念出来。';
-    L.push(tl);
+    push('当前时间', tl);
   }
-  L.push('# 回复要求\n' + (c.offlineMode ? offlineRules(c, ctx.preset) : OUTPUT_RULES));
-  if (ctx.wantThought) L.push('# 心声（附加输出）\n' + THOUGHT_RULES);
-  if (ctx.musicText) L.push(ctx.musicText);
-  if (ctx.musicState) L.push('# 当前一起听状态\n' + ctx.musicState);
-  if (!c.offlineMode) L.push('# 拍一拍与转账\n' + ACT_RULES);
-  if (ctx.periodText) L.push(ctx.periodText);
-  if (ctx.watchText) L.push(PW_RULES + ctx.watchText);
-  if (ctx.momentsText) L.push(ctx.momentsText + '\n\n# 朋友圈互动规则\n' + MOMENT_RULES);
-  if (ctx.changes) L.push('# 消息的变动\n用户有时会撤回、删除或编辑消息。方括号里的「[用户撤回了一条消息。撤回前的内容：…]」「[用户删除了…]」和消息后面的「（…原文是…）」就是你看到的变动，你确实知道原来写了什么。像真人一样自然地反应（好奇、调侃、装作没看见都行，看角色性格），不要机械复述这些提示，也不要每次都点破。');
-  if (c.aiVoice && !c.offlineMode) L.push('# 发语音\n想发语音消息时，把那一条单独写成一行：[语音：说的话]。方括号里就是语音里说的原话（口语、带语气词），会自动显示成文字，不用再重复。偶尔用，适合轻声说话、撒娇、叹气、情绪起伏的时候；每次回复最多 1 条（多发会被语音接口限流）。\n语音文字里要自然穿插声音表情标签，必须从下面的词表里原样选用，严禁自造：' + TTS_TAGS.map(function (x) { return '[' + x + ']'; }).join('、') + '。\n示例：[语音：[轻笑]你怎么才回我呀，[叹气]我等了好久。]');
-  if (ctx.dictate) L.push('# 听写（必须）\n用户发来的 ' + ctx.dictate + ' 条语音还没有文字。请在回复的最最开头，按语音出现的顺序，为每条语音各自写一对独立的 <听写>…</听写> 标签（一共必须有 ' + ctx.dictate + ' 对标签，每条语音独占一对，严禁把多条语音合并写进同一个 <听写> 标签里；逐字写，不翻译、不润色；完全听不清就写 听不清）。\n示例（2 条语音时）：\n<听写>第一条语音原话</听写>\n<听写>第二条语音原话</听写>\n写完全部 ' + ctx.dictate + ' 对标签后再正常回复；标签里的字不要在正文里重复，标签本身用户看不到。');
-  if (ctx.voice === 'audio') L.push('# 语音消息\n用户的语音会直接以音频发给你（标着「[用户发来一条语音…]」的那条）：请真的去听——语气、情绪、语速、停顿、背景声音，再自然地回应。不要念出「语气」「音频」这类词，也不要复述括号里的提示。历史里更早的语音只剩文字。听不清就坦白说没听清。');
-  else if (ctx.voice) L.push('# 语音消息\n用户发来的「[语音 N秒，语气：…] 文字」是语音消息：方括号里是时长和语气提示（根据音量、语速、停顿粗略估计的，仅供参考），后面才是说的内容。请结合语气和内容自然回应，不要把方括号里的提示原样复述。如果写着「没有转成文字」，就说你没听清，让对方再说一遍或打字。');
-  return L.join('\n\n');
+  push('回复要求', '# 回复要求\n' + (c.offlineMode ? offlineRules(c, ctx.preset) : OUTPUT_RULES));
+  if (ctx.wantThought) push('心声（附加输出）', '# 心声（附加输出）\n' + THOUGHT_RULES);
+  if (ctx.musicText) push('一起听歌规则', ctx.musicText);
+  if (ctx.musicState) push('当前一起听状态', '# 当前一起听状态\n' + ctx.musicState);
+  if (!c.offlineMode) push('拍一拍与转账', '# 拍一拍与转账\n' + ACT_RULES);
+  if (ctx.periodText) push('用户的经期', ctx.periodText);
+  if (ctx.watchText) push('用户的手机动态', PW_RULES + ctx.watchText);
+  if (ctx.momentsText) push('朋友圈', ctx.momentsText + '\n\n# 朋友圈互动规则\n' + MOMENT_RULES);
+  if (ctx.changes) push('消息的变动', '# 消息的变动\n用户有时会撤回、删除或编辑消息。方括号里的「[用户撤回了一条消息。撤回前的内容：…]」「[用户删除了…]」和消息后面的「（…原文是…）」就是你看到的变动，你确实知道原来写了什么。像真人一样自然地反应（好奇、调侃、装作没看见都行，看角色性格），不要机械复述这些提示，也不要每次都点破。');
+  if (c.aiVoice && !c.offlineMode) push('发语音', '# 发语音\n想发语音消息时，把那一条单独写成一行：[语音：说的话]。方括号里就是语音里说的原话（口语、带语气词），会自动显示成文字，不用再重复。偶尔用，适合轻声说话、撒娇、叹气、情绪起伏的时候；每次回复最多 1 条（多发会被语音接口限流）。\n语音文字里要自然穿插声音表情标签，必须从下面的词表里原样选用，严禁自造：' + TTS_TAGS.map(function (x) { return '[' + x + ']'; }).join('、') + '。\n示例：[语音：[轻笑]你怎么才回我呀，[叹气]我等了好久。]');
+  if (ctx.dictate) push('听写', '# 听写（必须）\n用户发来的 ' + ctx.dictate + ' 条语音还没有文字。请在回复的最最开头，按语音出现的顺序，为每条语音各自写一对独立的 <听写>…</听写> 标签（一共必须有 ' + ctx.dictate + ' 对标签，每条语音独占一对，严禁把多条语音合并写进同一个 <听写> 标签里；逐字写，不翻译、不润色；完全听不清就写 听不清）。\n示例（2 条语音时）：\n<听写>第一条语音原话</听写>\n<听写>第二条语音原话</听写>\n写完全部 ' + ctx.dictate + ' 对标签后再正常回复；标签里的字不要在正文里重复，标签本身用户看不到。');
+  if (ctx.voice === 'audio') push('语音消息', '# 语音消息\n用户的语音会直接以音频发给你（标着「[用户发来一条语音…]」的那条）：请真的去听——语气、情绪、语速、停顿、背景声音，再自然地回应。不要念出「语气」「音频」这类词，也不要复述括号里的提示。历史里更早的语音只剩文字。听不清就坦白说没听清。');
+  else if (ctx.voice) push('语音消息', '# 语音消息\n用户发来的「[语音 N秒，语气：…] 文字」是语音消息：方括号里是时长和语气提示（根据音量、语速、停顿粗略估计的，仅供参考），后面才是说的内容。请结合语气和内容自然回应，不要把方括号里的提示原样复述。如果写着「没有转成文字」，就说你没听清，让对方再说一遍或打字。');
+  return L;
+}
+function buildSystem(ctx) {
+  return buildSystemSections(ctx).map(function (sec) { return sec.text; }).join('\n\n');
 }
 
 /* 深度注入：易变的背景资料，作为独立的一条消息插在聊天记录最后一条之前（不拼进用户的话） */
@@ -802,10 +806,23 @@ async function callLLMRaw(o) {
   if (!res.ok) throw await httpError(res);
 
   var ct = res.headers.get('content-type') || '';
-  var text = '';
+  var text = '', lastUsage = null;
+  function pickUsage(j) {
+    if (!j || typeof j !== 'object') return;
+    if (gem && j.usageMetadata) {
+      var inp = Number(j.usageMetadata.promptTokenCount), out = Number(j.usageMetadata.candidatesTokenCount), th = Number(j.usageMetadata.thoughtsTokenCount) || 0, tot = Number(j.usageMetadata.totalTokenCount);
+      if (isFinite(inp) && inp > 0) lastUsage = { input: inp, output: isFinite(out) ? out : 0, thoughts: th, total: (isFinite(tot) && tot > 0) ? tot : (inp + (isFinite(out) ? out : 0) + th) };
+    } else if (!gem && j.usage) {
+      var inp2 = Number(j.usage.prompt_tokens != null ? j.usage.prompt_tokens : j.usage.input_tokens);
+      var out2 = Number(j.usage.completion_tokens != null ? j.usage.completion_tokens : j.usage.output_tokens);
+      var tot2 = Number(j.usage.total_tokens);
+      if (isFinite(inp2) && inp2 > 0) lastUsage = { input: inp2, output: isFinite(out2) ? out2 : 0, thoughts: 0, total: (isFinite(tot2) && tot2 > 0) ? tot2 : (inp2 + (isFinite(out2) ? out2 : 0)) };
+    }
+  }
   try {
     if (o.stream && res.body && ct.indexOf('text/event-stream') !== -1) {
       await readSSE(res, function (j) {
+        pickUsage(j);
         var piece = '';
         if (gem) {
           var ps = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
@@ -819,6 +836,7 @@ async function callLLMRaw(o) {
       });
     } else {
       var j = await res.json();
+      pickUsage(j);
       if (gem) {
         var ps2 = j.candidates && j.candidates[0] && j.candidates[0].content && j.candidates[0].content.parts;
         text = (ps2 || []).filter(function (p) { return !p.thought; }).map(function (p) { return p.text || ''; }).join('');
@@ -833,6 +851,7 @@ async function callLLMRaw(o) {
     var ne2 = new Error('网络请求失败: ' + e.message); ne2.title = '网络请求失败'; ne2.raw = e.message; throw ne2;
   }
   if (!String(text).trim()) throw new Error('模型返回了空内容（可能被安全策略拦截，或模型名不对）');
+  if (lastUsage && typeof o.onUsage === 'function') { try { o.onUsage(lastUsage); } catch (e) {} }
   return text;
 }
 
@@ -3332,33 +3351,41 @@ async function audioToWavB64(dataUri) {
   return btoa(str);
 }
 /* 一条发给模型的消息大概多少 token（图片、语音按多模态估算，不把 base64 当文字数） */
-function estApiMsg(m) {
+function estApiMsg(m, imgDims) {
   if (typeof m.content === 'string') return estTokens(m.content) + 4;
   return 4 + m.content.reduce(function (k, part) {
     if (part.type === 'text') return k + estTokens(part.text);
-    if (part.type === 'image_url') return k + 600;
+    if (part.type === 'image_url') {
+      var u = part.image_url && part.image_url.url;
+      var d = (imgDims && u && imgDims[u]) || null;
+      return k + estImgTokens(d && d.w, d && d.h);
+    }
     if (part.type === 'audio_data') return k + Math.max(1, Math.round(String(part.data || '').length * 0.75 / 32000)) * 32;
     return k;
   }, 0);
 }
-/* 组装提示词 */
-async function buildPrompt(char) {
+/* 组装提示词（opt.preview=true 时只做只读估算，不触发 STT 网络请求） */
+async function buildPrompt(char, opt) {
+  opt = opt || {};
   var P = ctxParams(char), ptr = char.lastSummaryTs || 0;
   var recentRows = await pageMessages(char.id, null, P.W + P.S);
   /* 开了自动总结：带「总结指针」之后的全部原话（最多 窗口+步长 条）；没开：只带最近 窗口 条 */
-   var history = P.auto ? recentRows.filter(function (m) { return m.ts > ptr; }) : recentRows.slice(-P.W);
+  var history = P.auto ? recentRows.filter(function (m) { return m.ts > ptr; }) : recentRows.slice(-P.W);
   /* 只有在总结指针之后完全没有新消息时，才兜底带最近 4 条，不再把已总结过的旧原话整批塞回来 */
   if (P.auto && !history.length) history = recentRows.slice(-4);
   var lastAi = -1; history.forEach(function (m, i) { if (m.role === 'assistant' && !m.hidden && m.type !== 'pat' && m.type !== 'system') lastAi = i; });
-  var wavs = {}, audioUsed = false, dictIds = [];
+  var wavs = {}, audioUsed = false, dictIds = [], imgDims = {};
+  history.forEach(function (m) {
+    if (m.type === 'image' && m.content && m.meta && m.meta.w && m.meta.h) imgDims[m.content] = { w: m.meta.w, h: m.meta.h };
+  });
   if ((settings.voiceSend || 'audio') === 'audio') {
     for (var vi = lastAi + 1; vi < history.length; vi++) {
       var vm = history[vi];
       if (vm.type === 'voice' && vm.role === 'user' && vm.meta && vm.meta.audio) {
-        try { wavs[vm.id] = await audioToWavB64(vm.meta.audio); audioUsed = true; if (!String(vm.content || '').trim()) dictIds.push(vm.id); } catch (e) { toast('这条语音没法转成可发送的音频，改发文字提示'); }
+        try { wavs[vm.id] = await audioToWavB64(vm.meta.audio); audioUsed = true; if (!String(vm.content || '').trim()) dictIds.push(vm.id); } catch (e) { if (!opt.preview) toast('这条语音没法转成可发送的音频，改发文字提示'); }
       }
     }
-  } else if (sttReady()) {
+  } else if (!opt.preview && sttReady()) {
     for (var vi2 = lastAi + 1; vi2 < history.length; vi2++) {
       var vm2 = history[vi2];
       if (vm2.type === 'voice' && vm2.role === 'user' && vm2.meta && vm2.meta.audio && !String(vm2.content || '').trim()) {
@@ -3412,23 +3439,23 @@ async function buildPrompt(char) {
   var muCtx = await muPromptCtx(char);   /* 一起听：只有绑定了这个角色才有 */
   var pool = stickerPool(await dbAll('stickers'), char.stickerCategoryIds);
   var shown = sampleStickers(pool, settings.stickerPromptLimit);
-  var sctx = { gap: gap, char: char, settings: settings, entries: entries, profile: mem.profile, manual: mem.manual, auto: memSplit.hot.slice(), recalled: recalled.slice(), stickers: shown, thought: thought, preset: preset, wantThought: wantThought, momentsText: moCtx ? moCtx.text : '', periodText: char.periodOn ? periodPromptText() : '', watchText: pwCtx ? pwCtx.text : '', musicText: muCtx ? muRulesText(muCtx) : '', musicState: muCtx ? muStateText(muCtx) : '', voice: audioUsed ? 'audio' : hasVoice, dictate: dictIds.length, changes: changes, now: Date.now(), depth: true };
-  var system = buildSystem(sctx), depthText = '', trim = null;
+  var sctx = { gap: gap, char: char, settings: settings, entries: entries, profile: mem.profile, manual: mem.manual, auto: memSplit.hot.slice(), recalled: recalled.slice(), stickers: shown, thought: thought, preset: preset, wantThought: wantThought, momentsText: moCtx ? moCtx.text : '', periodText: char.periodOn ? periodPromptText() : '', watchText: pwCtx ? pwCtx.text : '', musicText: muCtx ? muRulesText(muCtx) : '', musicState: muCtx ? muStateText(muCtx, opt.preview) : '', voice: audioUsed ? 'audio' : hasVoice, dictate: dictIds.length, changes: changes, now: Date.now(), depth: true };
+  var systemSections = buildSystemSections(sctx), system = systemSections.map(function (sec) { return sec.text; }).join('\n\n'), depthText = '', trim = null;
   /* 总 token 控制（设置里的开关，默认关）：估算 系统提示 + 背景资料 + 聊天记录，超过上限就先少带最早的过往摘要，再减最早的聊天记录（至少留 10 条）；角色设定和最新的消息永远不动 */
   if (settings.tokBudgetOn) {
     var maxOut = Number(settings.maxOutTokens) > 0 ? Number(settings.maxOutTokens) : 1500;
     var budget = Math.max(2000, memNum(settings.tokBudget, 60000, 2000, 2000000) - maxOut);
-    var histTok = apiMsgs.reduce(function (n, m) { return n + estApiMsg(m); }, 0);
+    var histTok = apiMsgs.reduce(function (n, m) { return n + estApiMsg(m, imgDims); }, 0);
     var calc = function () { return estTokens(system) + histTok; };
     var tot = calc(), dMem = 0, dRows = 0;
-    while (tot > budget && sctx.auto.length) { sctx.auto.shift(); dMem++; system = buildSystem(sctx); tot = calc(); }
-    while (tot > budget && sctx.recalled.length) { sctx.recalled.pop(); dMem++; system = buildSystem(sctx); tot = calc(); }
-    while (tot > budget && apiMsgs.length > 10) { histTok -= estApiMsg(apiMsgs.shift()); dRows++; tot = calc(); }
+    while (tot > budget && sctx.auto.length) { sctx.auto.shift(); dMem++; systemSections = buildSystemSections(sctx); system = systemSections.map(function (sec) { return sec.text; }).join('\n\n'); tot = calc(); }
+    while (tot > budget && sctx.recalled.length) { sctx.recalled.pop(); dMem++; systemSections = buildSystemSections(sctx); system = systemSections.map(function (sec) { return sec.text; }).join('\n\n'); tot = calc(); }
+    while (tot > budget && apiMsgs.length > 10) { histTok -= estApiMsg(apiMsgs.shift(), imgDims); dRows++; tot = calc(); }
     trim = { budget: budget, total: tot, mem: dMem, rows: dRows, over: tot > budget };
   }
   /* 背景资料全部在 system 中，不再向聊天记录插入额外消息 */
   var depthIdx = -1;
-  return { system: system, depthText: '', depthIdx: depthIdx, watchTs: pwCtx ? pwCtx.ts : 0, messages: apiMsgs, pool: pool, wantThought: wantThought, momentIds: moCtx ? moCtx.ids : null, musicOn: !!muCtx, dictIds: dictIds, stats: { history: history.length, entries: entries.length, memories: mem.manual.length + sctx.auto.length + sctx.recalled.length, recalled: sctx.recalled.length, stickers: shown.length, profile: mem.profile.length }, trim: trim };
+  return { system: system, systemSections: systemSections, imgDims: imgDims, depthText: '', depthIdx: depthIdx, watchTs: pwCtx ? pwCtx.ts : 0, messages: apiMsgs, pool: pool, wantThought: wantThought, momentIds: moCtx ? moCtx.ids : null, musicOn: !!muCtx, dictIds: dictIds, stats: { history: history.length, entries: entries.length, memories: mem.manual.length + sctx.auto.length + sctx.recalled.length, recalled: sctx.recalled.length, stickers: shown.length, profile: mem.profile.length }, trim: trim };
 }
 
 /* 点「等回复」= 发一次请求。按钮永远可点：后台慢时可以再点一次，
@@ -3464,7 +3491,8 @@ if (fresh || !r || !r.active) r = rounds[char.id] = { active: true, won: false, 
     var prompt = await buildPrompt(char); prompt.chatId = char.id;
     var text = await callLLM({
       base: settings.baseUrl, key: settings.apiKey, model: settings.model, temperature: Number(settings.temperature), maxTokens: Number(settings.maxOutTokens) || 0,
-      system: prompt.system, messages: prompt.messages, stream: settings.stream
+      system: prompt.system, messages: prompt.messages, stream: settings.stream,
+      onUsage: function (u) { saveLastUsage(char.id, u, settings.model); }
     });
     if (!r.active || r.won) return;
     text = cleanModelText(text);   /* 乱码 / 缺右括号 / 半截标签 / 被截断的 JSON */
@@ -4407,42 +4435,115 @@ function applyChatLook() {
 }
 function clearChatLook() { var st = document.getElementById('chat-look'); if (st) st.textContent = ''; $('chat-bg').style.backgroundImage = ''; }
 async function saveCur() { await dbPut('characters', cur); var ix = chars.findIndex(function (x) { return x.id === cur.id; }); if (ix >= 0) chars[ix] = cur; }
-/* token 估算：中文约 1.3/字，其余约 0.3/字符（不同模型的分词不同，仅供参考） */
-function estTokens(s) {
-  s = String(s || ''); var cjk = (s.match(/[\u3400-\u9fff\uff00-\uffef\u3000-\u303f]/g) || []).length;
-  return Math.round(cjk * 1.3 + (s.length - cjk) * 0.3);
+/* 记录与读取接口返回的真实 token 消耗（按角色保存在本地，不改动请求参数） */
+function saveLastUsage(cid, u, model) {
+  if (!cid || !u || !(u.input > 0)) return;
+  try {
+    localStorage.setItem('mp_usage_' + cid, JSON.stringify({
+      input: u.input, output: u.output || 0, thoughts: u.thoughts || 0,
+      total: u.total || (u.input + (u.output || 0) + (u.thoughts || 0)),
+      model: String(model || ''), ts: Date.now()
+    }));
+  } catch (e) {}
+}
+function loadLastUsage(cid) {
+  if (!cid) return null;
+  try { var o = JSON.parse(localStorage.getItem('mp_usage_' + cid) || 'null'); return (o && o.input > 0) ? o : null; } catch (e) { return null; }
+}
+/* 按当前模型自动匹配估算系数（纯本地估算，不影响发给 API 的任何内容） */
+function tokenModelProfile(model, base) {
+  var m = String(model || (typeof settings !== 'undefined' && settings && settings.model) || '').toLowerCase();
+  var b = String(base || (typeof settings !== 'undefined' && settings && settings.baseUrl) || '').toLowerCase();
+  if (/deepseek|qwen|yi-|glm|moonshot|kimi|doubao|baichuan|ernie/.test(m)) {
+    return { label: 'DeepSeek / 国产模型', cjk: 0.72, kana: 1.0, emoji: 1.5, other: 0.28, imgMode: 'openai' };
+  }
+  if (/gemini/.test(m) || isGemini(b)) {
+    return { label: 'Gemini', cjk: 0.85, kana: 1.0, emoji: 1.5, other: 0.28, imgMode: 'gemini' };
+  }
+  if (/claude/.test(m)) {
+    return { label: 'Claude', cjk: 1.1, kana: 1.2, emoji: 2.0, other: 0.28, imgMode: 'claude' };
+  }
+  if (/gpt-4o|gpt-4\.1|gpt-4\.5|gpt-5|o1\b|o3\b|o4\b/.test(m)) {
+    return { label: 'GPT-4o / 新版 OpenAI', cjk: 0.85, kana: 1.0, emoji: 1.8, other: 0.27, imgMode: 'openai' };
+  }
+  return { label: '通用模型', cjk: 0.95, kana: 1.1, emoji: 1.8, other: 0.3, imgMode: 'openai' };
+}
+/* token 估算：按模型区分中文系数，同时补上日文假名、韩文和 Emoji */
+function estTokens(s, model, base) {
+  s = String(s || ''); if (!s) return 0;
+  var p = tokenModelProfile(model, base);
+  var cjk = (s.match(/[\u3400-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]/g) || []).length;
+  var kana = (s.match(/[\u3040-\u30ff\u31f0-\u31ff\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]/g) || []).length;
+  var emoji = (s.match(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g) || []).length;
+  var other = Math.max(0, s.length - cjk - kana - emoji * 2);
+  return Math.round(cjk * p.cjk + kana * p.kana + emoji * p.emoji + other * p.other);
+}
+/* 图片 token 估算：利用发图时记下的宽高，按当前模型规则粗算 */
+function estImgTokens(w, h, model, base) {
+  var p = tokenModelProfile(model, base);
+  w = Number(w) || 0; h = Number(h) || 0;
+  if (p.imgMode === 'gemini') {
+    if (w > 0 && h > 0 && Math.max(w, h) / Math.max(1, Math.min(w, h)) > 2.2) {
+      return Math.min(2064, Math.max(258, Math.ceil(Math.max(w, h) / 768) * 258));
+    }
+    return 258;
+  }
+  if (p.imgMode === 'claude') {
+    if (w > 0 && h > 0) return Math.max(100, Math.min(1600, Math.round(w * h / 750)));
+    return 1000;
+  }
+  if (w > 0 && h > 0) {
+    var sw = w, sh = h;
+    if (Math.max(sw, sh) > 2048) { var k1 = 2048 / Math.max(sw, sh); sw *= k1; sh *= k1; }
+    if (Math.min(sw, sh) > 768) { var k2 = 768 / Math.min(sw, sh); sw *= k2; sh *= k2; }
+    var tiles = Math.ceil(sw / 512) * Math.ceil(sh / 512);
+    return 85 + 170 * Math.max(1, tiles);
+  }
+  return 425;
 }
 async function renderTokenCard(host) {
   host.innerHTML = ''; host.appendChild(h('h4', { text: '提示词占用（估算）' }));
   var info = h('div', { class: 'bt-hint', text: '计算中…' }); host.appendChild(info);
   try {
-    var p = await buildPrompt(cur), parts = [];
-    p.system.split(/\n\n(?=# )/).forEach(function (sec, i) {
-      var m = sec.match(/^# ([^\n]*)/); parts.push({ name: m ? m[1].replace(/（.*$/, '') : '开头（身份说明）', n: estTokens(sec) });
+    var p = await buildPrompt(cur, { preview: true }), prof = tokenModelProfile(), parts = [];
+    (p.systemSections || []).forEach(function (sec) {
+      parts.push({ name: sec.name, n: estTokens(sec.text) });
     });
-    /* 图片和语音按「多模态」估算，不能把 base64 当文字数（会虚高几十倍）：语音约 32 token/秒（Gemini），图片约 600 */
-    var media = { img: 0, aud: 0, secs: 0 };
+    /* 图片和语音按多模态估算，不把 base64 当文字数 */
+    var media = { img: 0, imgTok: 0, aud: 0, secs: 0 };
     var hist = p.messages.reduce(function (n, m) {
       if (typeof m.content === 'string') return n + estTokens(m.content) + 4;
       return n + 4 + m.content.reduce(function (k, part) {
         if (part.type === 'text') return k + estTokens(part.text);
-        if (part.type === 'image_url') { media.img++; return k; }
+        if (part.type === 'image_url') {
+          var u = part.image_url && part.image_url.url, d = (p.imgDims && u && p.imgDims[u]) || null;
+          media.img++; media.imgTok += estImgTokens(d && d.w, d && d.h); return k;
+        }
         if (part.type === 'audio_data') { var sec = Math.max(1, Math.round(String(part.data || '').length * 0.75 / 32000)); media.secs += sec; media.aud++; return k; }
         return k;
       }, 0);
     }, 0);
-    if (p.trim) host.appendChild(h('div', { class: 'bt-hint', style: 'color:' + (p.trim.over ? '#c0392b' : 'var(--sub)'), text: '总 token 控制已开（上限约 ' + p.trim.budget + ' 输入 token）：' + ((p.trim.mem || p.trim.rows) ? '这次裁掉了 ' + p.trim.mem + ' 条最早的过往摘要、' + p.trim.rows + ' 行最早的聊天记录。' : '没有超出，什么都没裁。') + (p.trim.over ? '裁到底了仍然超出，请调大上限或精简角色设定。' : '') }));
-    parts.push({ name: '聊天记录（最近 ' + p.messages.length + ' 条）', n: hist, hist: true });
+    if (p.trim) host.appendChild(h('div', { class: 'bt-hint', style: 'color:' + (p.trim.over ? '#c0392b' : 'var(--sub)'), text: '总 token 控制已开（上限约 ' + p.trim.budget + ' 输入 token）：' + ((p.trim.mem || p.trim.rows) ? '这次裁掉了 ' + p.trim.mem + ' 条最早的过往摘要、' + p.trim.rows + ' 轮最早的聊天记录。' : '没有超出，什么都没裁。') + (p.trim.over ? '裁到底了仍然超出，请调大上限或精简角色设定。' : '') }));
+    var histLabel = '聊天记录（最近 ' + p.stats.history + ' 条消息' + (p.messages.length !== p.stats.history ? '，合并为 ' + p.messages.length + ' 轮' : '') + '）';
+    parts.push({ name: histLabel, n: hist, hist: true });
     if (media.aud) parts.push({ name: '这一轮的语音（' + media.aud + ' 条，共约 ' + media.secs + ' 秒，直接发音频）', n: media.secs * 32 });
-    if (media.img) parts.push({ name: '这一轮的图片（' + media.img + ' 张）', n: media.img * 600 });
+    if (media.img) parts.push({ name: '这一轮的图片（' + media.img + ' 张）', n: media.imgTok });
     var total = parts.reduce(function (n, x) { return n + x.n; }, 0) || 1;
     info.remove();
-    host.appendChild(h('div', { style: 'font-size:22px;font-weight:700;margin:2px 0 8px', text: '约 ' + total + ' tokens' }));
+    var lu = loadLastUsage(cur.id);
+    if (lu) {
+      var uTxt = '上次真实消耗：输入 ' + lu.input.toLocaleString() + ' / 输出 ' + (lu.output || 0).toLocaleString() + (lu.thoughts ? ' / 思考 ' + lu.thoughts.toLocaleString() : '') + '（共 ' + lu.total.toLocaleString() + ' tokens）';
+      var uSub = (lu.model ? lu.model + ' · ' : '') + (lu.ts ? fmtTime(lu.ts).replace(/:\d\d$/, '') : '');
+      host.appendChild(h('div', { style: 'padding:8px 10px;border-radius:10px;background:var(--bg);border:1px solid var(--line);margin:4px 0 10px' },
+        h('div', { style: 'font-size:13px;font-weight:600', text: uTxt }),
+        uSub ? h('div', { style: 'font-size:11.5px;color:var(--sub);margin-top:2px', text: uSub }) : null));
+    }
+    host.appendChild(h('div', { style: 'font-size:22px;font-weight:700;margin:2px 0 8px', text: '下次预计约 ' + total.toLocaleString() + ' tokens' }));
     parts.sort(function (a, b) { return b.n - a.n; }).forEach(function (x) {
       var pct = Math.round(x.n / total * 100), bar = h('div', { style: 'height:6px;border-radius:3px;background:var(--accent);opacity:' + (x.hist ? '.45' : '.9') + ';width:' + Math.max(2, pct) + '%' });
       host.appendChild(h('div', { style: 'margin:7px 0' }, h('div', { style: 'display:flex;justify-content:space-between;font-size:13px' }, h('span', { text: x.name }), h('span', { style: 'color:var(--sub)', text: x.n + '（' + pct + '%）' })), bar));
     });
-    host.appendChild(h('div', { class: 'bt-hint', text: '这是发给模型的输入部分，不含它的回复。按中文约 1.3 token/字估算，实际以你的模型分词为准。想降低就缩小「短期窗口」、点记忆页的「精炼」，或在设置里开「控制发给模型的总 token」。' }));
+    host.appendChild(h('div', { class: 'bt-hint', text: '上面是发给模型的输入估算（当前按「' + prof.label + '」中文约 ' + prof.cjk + ' token/字估算），不含 AI 回复。聊过一轮后，如果接口返回了真实账单，最上方会直接显示上次真实消耗。想降低占用可缩小「短期窗口」、点记忆页「精炼」，或在设置里开「控制发给模型的总 token」。' }));
     host.appendChild(h('button', { class: 'btn', style: 'margin-top:8px', text: '重新计算', onclick: function () { renderTokenCard(host); } }));
   } catch (e) { info.textContent = '计算失败：' + e.message; }
 }
@@ -6630,9 +6731,9 @@ function muRulesText(m) {
   return t + '这些指令只给手机程序看，用户看不到，正文里不要提到，也不要频繁切歌。';
 }
 var muTold = { key: '', n: 0 };
-function muStateText(m) {
+function muStateText(m, preview) {
   var key = m.song + '|' + m.playing, full = muTold.key !== key || muTold.n % 6 === 0;   /* 换歌/暂停变化时，或每 6 次请求，才带上歌词；其余只提一句在听什么 */
-  muTold.key = key; muTold.n = full ? 1 : muTold.n + 1;
+  if (!preview) { muTold.key = key; muTold.n = full ? 1 : muTold.n + 1; }
   return '一起听歌：你和用户正在一起听《' + m.song + '》' + (m.artist ? ' - ' + m.artist : '') + '（' + (m.playing ? '播放中' : '已暂停') + '）' + (full && m.line ? '，刚唱到「' + m.line + '」' : '') + '。';
 }
 function extractMusicCmd(text) {
