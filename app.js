@@ -4041,7 +4041,7 @@ async function renderMemory() {
     var pend = h('div', { class: 'group' });
     pend.appendChild(h('div', { class: 'item' }, h('div', { class: 't' }, h('b', { text: '待确认 ' + C.pending.length + ' 条' }), h('span', { class: 'badge', text: '确认前不会带给 TA' })),
       h('div', { class: 'btn-row', style: 'margin-top:6px' }, h('button', { class: 'btn primary', text: '全部确认', onclick: async function () {
-        for (var i = 0; i < C.pending.length; i++) await memConfirm(C.pending[i]); toast('已全部加入记忆'); renderMemory(); } }))));
+        for (var i = 0; i < C.pending.length; i++) await memConfirm(C.pending[i]); toast('已全部加入记忆'); renderMemory(); await memAutoCompress(ch); if ($('s-memory').classList.contains('active') && cur && cur.id === ch.id) renderMemory(); } }))));
     C.pending.slice().reverse().forEach(function (m) { pend.appendChild(memItem(m, [['待确认', 'acc'], [memTypeName(m)]])); });
     body.appendChild(pend);
   }
@@ -4074,7 +4074,7 @@ async function editProfile(ch) {
 }
 function editMemory(m) {
   var btns = [];
-  if (m.pending) btns.push({ text: '确认加入记忆', cls: 'primary', fn: async function (v) { m.content = v; await memConfirm(m); renderMemory(); toast('已加入记忆'); } });
+  if (m.pending) btns.push({ text: '确认加入记忆', cls: 'primary', fn: async function (v) { m.content = v; await memConfirm(m); renderMemory(); toast('已加入记忆'); var ch = (cur && cur.id === m.characterId) ? cur : await dbGet('characters', m.characterId); if (ch) { await memAutoCompress(ch); if ($('s-memory').classList.contains('active') && cur && cur.id === ch.id) renderMemory(); } } });
   btns.push({ text: '保存', cls: m.pending ? '' : 'primary', fn: async function (v) { m.content = v; await dbPut('memories', m); renderMemory(); } });
   if (m.stage && m.merged && m.merged.length) btns.push({ text: '撤销合并', fn: async function () { var n = await memUndoMerge(m); renderMemory(); toast('已恢复合并前的 ' + n + ' 条'); } });
   if (m.archived) btns.push({ text: '恢复这一条', fn: async function () { delete m.archived; delete m.mergedInto; await dbPut('memories', m); renderMemory(); toast('已恢复，会重新带给 TA'); } });
