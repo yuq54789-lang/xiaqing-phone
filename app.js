@@ -92,7 +92,7 @@ function countMessagesAfter(cid, ts) {
 var TTS_TAGS = ['笑', '轻笑', '咯咯笑', '叹气', '惊呼', '吸气', '呼气', '喘息', '耳语', '唱歌', '哼歌', '结巴', '停顿', '哭声', '抽泣', '呜咽', '呻吟', '清嗓', '咳嗽', '吸鼻子', '咂嘴', '啧嘴', '打哈欠', '打喷嚏', '打嗝', '吞咽', '闷哼', '冷笑', '哼鼻子'];
 /* 语音条里显示的文字：去掉所有半角/全角方括号及里面的声音标签（传给 TTS 的仍保留标签） */
 function stripVoiceTags(t) { return String(t || '').replace(/[\[［][^\]］]+[\]］]/g, '').replace(/\s{2,}/g, ' ').trim(); }
-var OUTPUT_RULES = '像真人在手机上聊天一样回复：口语化、简短自然。\n把回复拆成多条短消息，每条消息单独一行（最多 60 条）。\n想引用用户最近说过的话，写 [引用：原话片段]你的回复。\n【输出格式】直接输出纯文本聊天内容：不要 JSON，不要 Markdown 代码围栏。特殊内容一律用标签，标签不属于聊天正文：\n- 表情包：单独一行 [表情包：名称]\n- 语音（仅在后文允许发语音时）：单独一行 [语音：说的话]\n- 状态（可选，放在回复最末尾另起一行）：<状态>类型｜短描述</状态>，类型只能是 在线、忙碌、离开、睡觉 之一，短描述不超过 16 字，例如 <状态>在线｜在想你</状态>\n- 心声、朋友圈、拍一拍、转账、一起听歌的标签，按后文对应章节的说明写（没有对应章节就不要写）。\n不要在开头写角色名字，不要写旁白、括号动作或解释，除非角色设定要求这样。每次开口根据当前话题和心情自然起头，不要重复近期开头词。始终保持角色设定，不要承认自己是 AI。不输出思考过程或英文说明。';
+var OUTPUT_RULES = '像真人在手机上聊天一样回复：口语化、简短自然。\n把回复拆成多条短消息，每条消息单独一行（最多 60 条）。\n想引用用户最近说过的话，写 [引用：原话片段]你的回复。\n【输出格式】直接输出纯文本聊天内容：不要 JSON，不要 Markdown 代码围栏。特殊内容一律用标签，标签不属于聊天正文：\n- 表情包：单独一行 [表情包：名称]\n- 语音（仅在后文允许发语音时）：单独一行 [语音：语气指令｜说的话]（语气指令可选，详见后文「发语音」）\n- 状态（可选，放在回复最末尾另起一行）：<状态>类型｜短描述</状态>，类型只能是 在线、忙碌、离开、睡觉 之一，短描述不超过 16 字，例如 <状态>在线｜在想你</状态>\n- 心声、朋友圈、拍一拍、转账、一起听歌的标签，按后文对应章节的说明写（没有对应章节就不要写）。\n不要在开头写角色名字，不要写旁白、括号动作或解释，除非角色设定要求这样。每次开口根据当前话题和心情自然起头，不要重复近期开头词。始终保持角色设定，不要承认自己是 AI。不输出思考过程或英文说明。';
 var OFFLINE_RULES = '现在是线下场景，你和用户面对面相处。用小说式的叙述回复：用第三人称写角色的动作、神态、环境，对白用「」括起来，连贯地写成一段或几段文字。篇幅 {{MIN}} 到 {{MAX}} 字，一次写完，不要拆成多条消息，不要发表情包，不要用你的名字做开头。只写角色自己的言行和感受，不要替用户说话、替用户做动作。始终保持角色设定，不要承认自己是 AI。\n【输出格式】直接输出叙述正文纯文本，不要 JSON，不要代码围栏。需要时可在正文末尾另起一行加 <状态>…</状态>、<心声>…</心声>、<朋友圈>…</朋友圈> 标签（写法见后文对应章节），标签不属于正文。';
 /* 线下模式的完整规则 = 内置规则（字数按角色设置填） + 你选的预设（文风/格式要求） */
 function offlineRules(c, preset) {
@@ -415,7 +415,7 @@ function buildSystemSections(ctx) {
   if (ctx.watchText) push('用户的手机动态', PW_RULES + ctx.watchText);
   if (ctx.momentsText) push('朋友圈', ctx.momentsText + '\n\n# 朋友圈互动规则\n' + MOMENT_RULES);
   if (ctx.changes) push('消息的变动', '# 消息的变动\n用户有时会撤回、删除或编辑消息。方括号里的「[用户撤回了一条消息。撤回前的内容：…]」「[用户删除了…]」和消息后面的「（…原文是…）」就是你看到的变动，你确实知道原来写了什么。像真人一样自然地反应（好奇、调侃、装作没看见都行，看角色性格），不要机械复述这些提示，也不要每次都点破。');
-  if (c.aiVoice && !c.offlineMode) push('发语音', '# 发语音\n想发语音消息时，把那一条单独写成一行：[语音：说的话]。方括号里就是语音里说的原话（口语、带语气词），会自动显示成文字，不用再重复。偶尔用，适合轻声说话、撒娇、叹气、情绪起伏的时候；每次回复最多 1 条（多发会被语音接口限流）。\n语音文字里要自然穿插声音表情标签，必须从下面的词表里原样选用，严禁自造：' + TTS_TAGS.map(function (x) { return '[' + x + ']'; }).join('、') + '。\n示例：[语音：[轻笑]你怎么才回我呀，[叹气]我等了好久。]');
+  if (c.aiVoice && !c.offlineMode) push('发语音', '# 发语音\n想发语音消息时，把那一条单独写成一行：[语音：语气指令｜说的话]（不指定语气时也可直接写 [语音：说的话]）。\n「语气指令」用来控制这条语音的音量、语速和情绪强度（不会被念出来，也不会显示在文字里），必须控制在一句话内，只写怎么说（例如：语速放慢，轻声撒娇 / 生气，声音大一点），不要写音色要求。\n竖线后面是语音里说的原话（口语、带语气词），会自动显示成文字，不用再重复。偶尔用，适合轻声说话、撒娇、叹气、情绪起伏的时候；每次回复最多 1 条（多发会被语音接口限流）。\n语音原话里要自然穿插声音表情标签，必须从下面的词表里原样选用，严禁自造：' + TTS_TAGS.map(function (x) { return '[' + x + ']'; }).join('、') + '。\n示例：[语音：语速放慢，轻声带着点委屈｜[轻笑]你怎么才回我呀，[叹气]我等了好久。]');
   if (ctx.dictate) push('听写', '# 听写（必须）\n用户发来的 ' + ctx.dictate + ' 条语音还没有文字。请在回复的最最开头，按语音出现的顺序，为每条语音各自写一对独立的 <听写>…</听写> 标签（一共必须有 ' + ctx.dictate + ' 对标签，每条语音独占一对，严禁把多条语音合并写进同一个 <听写> 标签里；逐字写，不翻译、不润色；完全听不清就写 听不清）。\n示例（2 条语音时）：\n<听写>第一条语音原话</听写>\n<听写>第二条语音原话</听写>\n写完全部 ' + ctx.dictate + ' 对标签后再正常回复；标签里的字不要在正文里重复，标签本身用户看不到。');
   if (ctx.voice === 'audio') push('语音消息', '# 语音消息\n用户的语音会直接以音频发给你（标着「[用户发来一条语音…]」的那条）：请真的去听——语气、情绪、语速、停顿、背景声音，再自然地回应。不要念出「语气」「音频」这类词，也不要复述括号里的提示。历史里更早的语音只剩文字。听不清就坦白说没听清。');
   else if (ctx.voice) push('语音消息', '# 语音消息\n用户发来的「[语音 N秒，语气：…] 文字」是语音消息：方括号里是时长和语气提示（根据音量、语速、停顿粗略估计的，仅供参考），后面才是说的内容。请结合语气和内容自然回应，不要把方括号里的提示原样复述。如果写着「没有转成文字」，就说你没听清，让对方再说一遍或打字。');
@@ -493,6 +493,17 @@ function splitInlineTags(lines, voiceOn) {
   });
   return out;
 }
+/* 拆分语音内容里的「语气指令｜说的话」；兼容不带竖线的旧格式 */
+function splitVoicePayload(raw) {
+  var s = String(raw || '').trim();
+  var m = s.match(/^\s*([^|｜\n]{1,60}?)\s*[|｜]\s*([\s\S]+)$/);
+  if (m && m[1].trim().charAt(0) !== '[' && m[1].trim().charAt(0) !== '［') {
+    var ins = m[1].replace(/^(?:语气(?:指令)?|情绪|instructions?)\s*[:：]\s*/i, '').trim();
+    var txt = m[2].trim();
+    if (ins && txt) return { instructions: ins, text: txt };
+  }
+  return { instructions: '', text: s };
+}
 function parseReplyLines(lines, pool, voiceOn) {
   var out = [], voices = 0, pendQ = null;
   lines = splitInlineTags(lines, voiceOn);
@@ -506,11 +517,12 @@ function parseReplyLines(lines, pool, voiceOn) {
     var q = ln.match(RE_QUOTE) || ln.match(RE_QUOTE2), quote = null;
     if (q) { if (!q[2]) { pendQ = q[1]; return; } quote = q[1]; ln = q[2]; }   /* 引用单独占一行：套到下一条文字上 */
     else if (pendQ) { quote = pendQ; pendQ = null; }
-    /* 语音：认 [语音：…] / 【语音:…】/ [语音]… / 没写右括号；每轮只留第一条，多出来的当普通文字 */
+    /* 语音：认 [语音：语气｜说的话] 与旧格式 [语音：说的话]；每轮只留第一条，多出来的当普通文字 */
     var vo = voiceOn && RE_VOICE_OPEN.test(ln) ? ln.replace(RE_VOICE_OPEN, '').replace(/^[\]】］)）]\s*/, '').replace(/\s*[\]】］)）]\s*$/, '').trim() : null;
     if (vo) {
-      if (voices === 0) { voices++; out.push({ type: 'voice', content: vo, meta: Object.assign({ tts: true, duration: estSpeakSecs(vo) }, quote ? { quote: { content: quote } } : {}) }); return; }
-      ln = stripVoiceTags(vo) || vo;
+      var vp = splitVoicePayload(vo);
+      if (voices === 0) { voices++; out.push({ type: 'voice', content: vp.text, meta: Object.assign({ tts: true, duration: estSpeakSecs(vp.text) }, vp.instructions ? { instructions: vp.instructions } : {}, quote ? { quote: { content: quote } } : {}) }); return; }
+      ln = stripVoiceTags(vp.text) || vp.text;
     }
     out.push({ type: 'text', content: ln, meta: quote ? { quote: { content: quote } } : undefined });
   });
@@ -530,7 +542,7 @@ function jsonReplyToLines(text) {
     var c = x.content != null ? x.content : (x.text != null ? x.text : (x.message != null ? x.message : ''));
     c = String(c).trim();
     if (/sticker/.test(ty)) { lines.push('[表情包：' + String(x.sticker_name || x.name || x.meaning || c).trim() + ']'); return; }
-    if (/voice/.test(ty)) { if (c) lines.push('[语音：' + c + ']'); return; }
+    if (/voice/.test(ty)) { if (c) { var vi = x.instructions != null ? String(x.instructions).trim() : ''; lines.push('[语音：' + (vi ? vi + '｜' : '') + c + ']'); } return; }
     if (/quote/.test(ty)) {
       var qt = x.quote || x.quote_content || x.quoted || x.reply_to || '';
       if (qt && typeof qt === 'object') qt = qt.content || qt.text || '';
@@ -2195,7 +2207,7 @@ function msgNode(m) {
   } else if (t === 'voice' && !meta.audio && m.role === 'assistant') {
     b = h('div', { class: 'bubble vmsg' });
     var tb = h('button', { type: 'button', class: 'vplay', text: '▶', 'aria-label': '播放语音' });
-    b.addEventListener('click', function (e) { e.stopPropagation(); if (selMode || Date.now() - lastLP < 700) return; speakVoice(tb, m.content, b); });
+    b.addEventListener('click', function (e) { e.stopPropagation(); if (selMode || Date.now() - lastLP < 700) return; speakVoice(tb, m.content, b, meta.instructions); });
     b.appendChild(h('div', { class: 'vrow' }, tb, h('span', { class: 'vbar' }, h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i'), h('i')), h('span', { class: 'vdur', text: fmtDur(meta.duration || estSpeakSecs(m.content)) })));
     b.appendChild(h('div', { class: 'vtext', text: stripVoiceTags(m.content) }));
   } else if (t === 'voice' && meta.audio) {
@@ -2913,13 +2925,16 @@ function ttsEndpoint(u) {
   return b + '/v1/audio/speech';
 }
 var ttsMem = {}, ttsAudio = null, ttsBtn = null, ttsBub = null, ttsBusy = {};
-function ttsKey(text, c) { var s = c.model + '|' + c.voice + '|' + text, x = 5381; for (var i = 0; i < s.length; i++) x = ((x * 33) ^ s.charCodeAt(i)) >>> 0; return 'https://tts.cache.local/' + x.toString(36) + '-' + s.length; }
-async function ttsBlob(text, c) {
-  var k = ttsKey(text, c);
+function ttsKey(text, c, instructions) { var ins = String(instructions || '').trim(); var s = c.model + '|' + c.voice + (ins ? '|' + ins : '') + '|' + text, x = 5381; for (var i = 0; i < s.length; i++) x = ((x * 33) ^ s.charCodeAt(i)) >>> 0; return 'https://tts.cache.local/' + x.toString(36) + '-' + s.length; }
+async function ttsBlob(text, c, instructions) {
+  var ins = String(instructions || '').trim();
+  var k = ttsKey(text, c, ins);
   if (ttsMem[k]) return ttsMem[k];
   var cache = null; try { cache = window.caches ? await caches.open('mp-tts-v1') : null; } catch (e) {}
   if (cache) { try { var hit = await cache.match(k); if (hit) { var hb = await hit.blob(); ttsMem[k] = hb; return hb; } } catch (e) {} }
-  var res = await fetch(ttsEndpoint(c.url), { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + c.key }, body: JSON.stringify({ model: c.model, input: text, voice: c.voice }) });
+  var payload = { model: c.model, input: text, voice: c.voice };
+  if (ins) payload.instructions = ins;
+  var res = await fetch(ttsEndpoint(c.url), { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + c.key }, body: JSON.stringify(payload) });
   if (!res.ok) { var raw = ''; try { raw = await res.text(); } catch (e) {} var er = new Error('语音合成失败 ' + res.status + (raw ? '：' + raw.slice(0, 200) : '')); throw er; }
   var blob = await res.blob();
   if (!blob.size || /json|text/.test(blob.type || '')) { throw new Error('接口没有返回音频' + (blob.size ? '：' + (await blob.text()).slice(0, 200) : '')); }
@@ -2933,7 +2948,7 @@ function ttsStop() {
   if (ttsBub) ttsBub.classList.remove('playing', 'loading');
 }
 /* 点气泡：没在放 → 合成（有缓存就不再请求）并播放；在放 → 暂停；暂停中 → 继续 */
-async function speakVoice(btn, text, bub) {
+async function speakVoice(btn, text, bub, instructions) {
   if (ttsAudio && ttsBtn === btn && ttsAudio.src) {
     if (!ttsAudio.paused) { ttsAudio.pause(); btn.textContent = '▶'; if (bub) bub.classList.remove('playing'); return; }
     if (!ttsAudio.ended) { ttsAudio.play(); btn.textContent = '‖'; if (bub) bub.classList.add('playing'); return; }
@@ -2942,10 +2957,10 @@ async function speakVoice(btn, text, bub) {
   if (!c.url || !c.key || !c.voice) { iosAlert('还没配置语音', '请到「设置 → 语音合成（TTS）」填好接口地址、密钥和音色 ID 并保存。'); return; }
   if (ttsBusy[btn.dataset.k || '']) return;
   ttsStop();
-  var kk = ttsKey(text, c); btn.dataset.k = kk; ttsBusy[kk] = true;
+  var kk = ttsKey(text, c, instructions); btn.dataset.k = kk; ttsBusy[kk] = true;
   btn.textContent = '…'; if (bub) bub.classList.add('loading');
   try {
-    var blob = await ttsBlob(text, c);
+    var blob = await ttsBlob(text, c, instructions);
     var a = new Audio(URL.createObjectURL(blob));
     ttsAudio = a; ttsBtn = btn; ttsBub = bub || null;
     a.onended = a.onerror = function () { btn.textContent = '▶'; if (bub) bub.classList.remove('playing', 'loading'); };
