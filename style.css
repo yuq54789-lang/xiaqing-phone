@@ -782,3 +782,208 @@ input, textarea, [contenteditable], #errpop .e-body, .selectable { -webkit-user-
 /* 全局卡片：去掉毛玻璃模糊（背景是纯色，模糊看不出来，却会让翻页卡顿） */
 :is(#s-watch, #s-period, #s-music, #s-search, #s-chatset, #s-beauty, #s-settings, #s-char, #s-memory, #s-backup, #s-stickers, #s-membooks, #s-thoughts, #s-wblist, #s-prlist, #s-predit, #s-wbedit) .glass { -webkit-backdrop-filter:none; backdrop-filter:none; }
 
+
+
+/* =====================================================================
+ * ★★★ 聊天页内置默认美化：悬浮磨砂顶栏/底栏 + iOS 渐隐 + 薄荷底角气泡 ★★★
+ * 随「美化 → 默认方案」自动切换白天 / 黑夜；单个角色在「气泡自定义 CSS」里仍可覆盖。
+ * ===================================================================== */
+#s-chat {
+  --顶栏文字颜色: var(--ink, #1f2329);
+  --悬浮底色: var(--glass-bg, rgba(255, 255, 255, 0.65));
+  --悬浮描边: var(--glass-bd, rgba(255, 255, 255, 0.78));
+  --悬浮阴影: var(--glass-sh, 0 4px 16px rgba(0, 0, 0, 0.10));
+  --模糊度: 14px;
+  --底栏离底距离: 12px;
+}
+
+/* 1. 聊天滚动区铺满全屏 + 上下边缘 iOS 渐隐羽化 */
+#s-chat > #msgs {
+  height: 100%;
+  padding-top: calc(78px + env(safe-area-inset-top));
+  padding-bottom: calc(80px + env(safe-area-inset-bottom));
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent calc(40px + env(safe-area-inset-top)),
+    #000 calc(86px + env(safe-area-inset-top)),
+    #000 calc(100% - 78px - env(safe-area-inset-bottom)),
+    transparent calc(100% - 12px - env(safe-area-inset-bottom))
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent calc(40px + env(safe-area-inset-top)),
+    #000 calc(86px + env(safe-area-inset-top)),
+    #000 calc(100% - 78px - env(safe-area-inset-bottom)),
+    transparent calc(100% - 12px - env(safe-area-inset-bottom))
+  );
+}
+
+/* 2. 顶栏底框彻底消失，昵称胶囊与圆钮悬浮 */
+#s-chat > .bar {
+  position: absolute !important;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 20 !important;
+  background: transparent;
+  border-bottom: none;
+  box-shadow: none;
+  padding: calc(10px + env(safe-area-inset-top)) 12px 10px;
+  gap: 8px;
+  pointer-events: none;
+}
+#s-chat > .bar > * { pointer-events: auto; }
+#s-chat > .bar #chat-title {
+  flex: 0 1 auto;
+  margin-right: auto;
+  padding: 5px 14px;
+  min-height: 38px;
+  border-radius: 999px;
+  background: var(--悬浮底色);
+  border: 1px solid var(--悬浮描边);
+  box-shadow: var(--悬浮阴影);
+  backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+  -webkit-backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+}
+#s-chat > .bar #chat-name { font-size: 15px; color: var(--顶栏文字颜色); text-shadow: none; }
+#s-chat > .bar #chat-status { font-size: 10.5px; text-shadow: none; }
+#s-chat > .bar .icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--顶栏文字颜色);
+  text-shadow: none;
+  background: var(--悬浮底色);
+  border: 1px solid var(--悬浮描边);
+  box-shadow: var(--悬浮阴影);
+  backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+  -webkit-backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+  flex: none;
+}
+#s-chat > .bar .icon svg { filter: none; }
+
+/* 3. 底栏底框彻底消失，输入框与功能按钮独立悬浮 */
+#s-chat > #composer {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 20;
+  background: transparent;
+  border-top: none;
+  box-shadow: none;
+  padding: 6px 12px calc(var(--底栏离底距离) + env(safe-area-inset-bottom));
+  gap: 7px;
+  pointer-events: none;
+}
+#s-chat > #composer > * { pointer-events: auto; }
+#s-chat #input {
+  background: var(--悬浮底色);
+  border: 1px solid var(--悬浮描边);
+  border-radius: 22px;
+  box-shadow: var(--悬浮阴影);
+  backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+  -webkit-backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+}
+#s-chat #composer .cbtn {
+  background: var(--悬浮底色);
+  border: 1px solid var(--悬浮描边);
+  box-shadow: var(--悬浮阴影);
+  backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+  -webkit-backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+}
+#s-chat #composer .cbtn.primary {
+  background: var(--accent);
+  color: var(--accent-ink);
+  border-color: transparent;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+#s-chat > #quote-bar,
+#s-chat > #selbar {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: calc(64px + var(--底栏离底距离) + env(safe-area-inset-bottom));
+  z-index: 21;
+  margin: 0;
+  border-radius: 16px;
+  border: 1px solid var(--悬浮描边);
+  background: var(--悬浮底色);
+  box-shadow: var(--悬浮阴影);
+  backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+  -webkit-backdrop-filter: blur(var(--模糊度)) saturate(1.5);
+}
+
+/* 4. 默认薄荷底角小尖气泡 + 头像大小 + 时间戳（白天/黑夜自动适配） */
+#msgs {
+  --消息上下间距: 6px;        /* 控制两条消息之间的上下距离 */
+  --气泡上下位置: 2px;        /* 调气泡相对头像的上下对齐位置 */
+  --气泡上下内边距: 5px;      /* 调气泡胖瘦 */
+  --气泡圆角: 24px;           /* 边角圆润度 */
+  --描边粗细: 0px;            /* 0px 无描边 */
+  --尖角上下位置: 80%;        /* 15% 偏上，50% 居中，80% 偏下 */
+  --时间戳颜色: var(--time-ink, #555555);
+  --时间戳间距: 3px;          /* 时间戳与气泡的距离 */
+  --头像大小: 38px;           /* 默认 38px */
+  --头像图案缩放: 1.00;       /* 1=原图铺满，>1 放大特写 */
+  gap: var(--消息上下间距);
+}
+#msgs .row { gap: 11px; }
+#msgs .bwrap:not(.wide) {
+  flex-direction: column;
+  margin-top: var(--气泡上下位置);
+}
+#msgs .bwrap > .bfoot,
+#msgs .mtime {
+  color: var(--时间戳颜色);
+  font-size: 10.5px;
+  margin-top: var(--时间戳间距);
+  opacity: 1;
+}
+#msgs .row .avatar {
+  width: var(--头像大小);
+  height: var(--头像大小);
+  border-radius: 50%;
+  overflow: hidden;
+  flex: none;
+}
+#msgs .row .avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(var(--头像图案缩放));
+  transform-origin: center;
+}
+#msgs .bubble:not(.sticker):not(.image):not(.transfer):not(.offline) {
+  position: relative;
+  border-radius: var(--气泡圆角);
+  padding: var(--气泡上下内边距) 16px;
+  border: none;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  background: var(--them, #ffffff);
+  color: var(--them-ink, #374151);
+}
+#msgs .row.me .bubble:not(.sticker):not(.image):not(.transfer):not(.offline) {
+  background: var(--me, #d7f5ee);
+  color: var(--me-ink, #3b4946);
+  border: none;
+}
+#msgs .bubble:not(.sticker):not(.image):not(.transfer):not(.offline)::after {
+  content: "";
+  position: absolute;
+  top: var(--尖角上下位置);
+  transform: translateY(-65%);
+  width: 13px;
+  height: 13px;
+  background: inherit;
+  pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M0 0 C3 7 8 11 14 13 C7 14 2 13 0 10 Z'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 14 14'%3E%3Cpath d='M0 0 C3 7 8 11 14 13 C7 14 2 13 0 10 Z'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+#msgs .row:not(.me) .bubble:not(.sticker):not(.image):not(.transfer):not(.offline)::after { left: -6px; transform: translateY(-65%) scaleX(-1); }
+#msgs .row.me .bubble:not(.sticker):not(.image):not(.transfer):not(.offline)::after { right: -6px; }

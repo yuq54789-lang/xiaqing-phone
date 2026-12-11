@@ -4607,17 +4607,14 @@ onShow['s-chatset'] = function () {
     h('div', { class: 'bt-hint', text: '常用选择器：.bubble 气泡、.row.me 我的消息、.row:not(.me) 对方消息、.bubble.offline 线下长文、.sysline 提示行、#msgs 聊天区' })));
 };
 var THEMES = [
-  { id: 'default', name: '默认（暖橙）', vars: null, sw: ['#f6f5f2', '#c4572a', '#f3d9cb'] },
-  { id: 'mist', name: '雾蓝', vars: { bg: '#eef2f6', card: '#ffffff', ink: '#1f2a37', sub: '#6b7a8c', line: '#dbe3ec', accent: '#3d6fb0', 'accent-ink': '#ffffff', me: '#cfe1f5', them: '#ffffff' } },
-  { id: 'night', name: '夜间', vars: { bg: '#101114', card: '#1b1d22', ink: '#e8e9ec', sub: '#8d919a', line: '#2c2f36', accent: '#7c9cff', 'accent-ink': '#0b1020', me: '#2c3a63', them: '#23262d', shadow: 'none' } },
-  { id: 'sakura', name: '樱粉', vars: { bg: '#fbf1f3', card: '#ffffff', ink: '#3a2428', sub: '#9a7b82', line: '#f0dadf', accent: '#d4577a', 'accent-ink': '#ffffff', me: '#f8d4de', them: '#ffffff' } },
-  { id: 'matcha', name: '抹茶', vars: { bg: '#f1f4ec', card: '#fbfcf8', ink: '#25301f', sub: '#7a8570', line: '#dde3d2', accent: '#5b8a4a', 'accent-ink': '#ffffff', me: '#d9e8c8', them: '#ffffff' } }
+  { id: 'default', name: '白天', vars: { bg: '#f6f5f2', card: '#ffffff', ink: '#23211e', sub: '#6b7280', line: '#e6e2da', accent: '#3ba99c', 'accent-ink': '#ffffff', me: '#d7f5ee', them: '#ffffff', 'me-ink': '#3b4946', 'them-ink': '#374151', 'time-ink': '#555555', 'glass-bg': 'rgba(255, 255, 255, 0.65)', 'glass-bd': 'rgba(255, 255, 255, 0.78)', 'glass-sh': '0 4px 16px rgba(0, 0, 0, 0.10)' }, sw: ['#f6f5f2', '#d7f5ee', '#ffffff'] },
+  { id: 'night', name: '黑夜', vars: { bg: '#101114', card: '#1b1d22', ink: '#e8e9ec', sub: '#9ca3af', line: '#2c2f36', accent: '#5cc4b4', 'accent-ink': '#0b1412', me: '#1f3f3a', them: '#23262d', 'me-ink': '#e0f5f0', 'them-ink': '#e8e9ec', 'time-ink': '#b0b7c3', 'glass-bg': 'rgba(28, 30, 36, 0.68)', 'glass-bd': 'rgba(255, 255, 255, 0.14)', 'glass-sh': '0 4px 16px rgba(0, 0, 0, 0.32)', shadow: 'none' }, sw: ['#101114', '#1f3f3a', '#23262d'] }
 ];
 THEMES.forEach(function (t) { if (t.vars && !t.sw) t.sw = [t.vars.bg, t.vars.accent, t.vars.me]; });
 function applyTheme() {
   var st = document.getElementById('theme-style');
   if (!st) { st = document.createElement('style'); st.id = 'theme-style'; document.head.appendChild(st); }
-  var t = THEMES.find(function (x) { return x.id === settings.themeId; }), css = '';
+  var t = THEMES.find(function (x) { return x.id === settings.themeId; }) || THEMES[0], css = '';
   if (t && t.vars) {
     css += ':root{' + Object.keys(t.vars).map(function (k) { return '--' + k + ':' + t.vars[k] + ';'; }).join('') + '}\n';
   }
@@ -4683,7 +4680,8 @@ onShow['s-beauty'] = function () {
   body.appendChild(h('div', { class: 'glass' }, h('h4', { text: '美化预设（可存多套，一键切换）' }), pbox)); fillBeautyPresets(pbox);
   var grid = h('div', { class: 'bt-grid' });
   THEMES.forEach(function (t) {
-    var c = h('button', { type: 'button', class: 'bt-card' + (settings.themeId === t.id ? ' on' : ''), onclick: async function () {
+    var activeTid = THEMES.some(function (x) { return x.id === settings.themeId; }) ? settings.themeId : 'default';
+    var c = h('button', { type: 'button', class: 'bt-card' + (activeTid === t.id ? ' on' : ''), onclick: async function () {
       settings.themeId = t.id; await saveSettings(); applyTheme(); onShow['s-beauty']();
     } }, h.apply(null, ['div', { class: 'sw' }].concat(t.sw.map(function (col) { var i = h('i'); i.style.background = col; return i; }))), h('b', { text: t.name }));
     grid.appendChild(c);
