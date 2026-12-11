@@ -415,7 +415,7 @@ function buildSystemSections(ctx) {
   if (ctx.watchText) push('用户的手机动态', PW_RULES + ctx.watchText);
   if (ctx.momentsText) push('朋友圈', ctx.momentsText + '\n\n# 朋友圈互动规则\n' + MOMENT_RULES);
   if (ctx.changes) push('消息的变动', '# 消息的变动\n用户有时会撤回、删除或编辑消息。方括号里的「[用户撤回了一条消息。撤回前的内容：…]」「[用户删除了…]」和消息后面的「（…原文是…）」就是你看到的变动，你确实知道原来写了什么。像真人一样自然地反应（好奇、调侃、装作没看见都行，看角色性格），不要机械复述这些提示，也不要每次都点破。');
-  if (c.aiVoice && !c.offlineMode) push('发语音', '# 发语音\n想发语音消息时，把那一条单独写成一行：[语音：语气指令｜说的话]（不指定语气时也可直接写 [语音：说的话]）。\n「语气指令」用来控制这条语音的音量、语速和情绪强度（不会被念出来，也不会显示在文字里），必须控制在一句话内，只写怎么说（例如：语速放慢，轻声撒娇 / 生气，声音大一点），不要写音色要求。\n竖线后面是语音里说的原话（口语、带语气词），会自动显示成文字，不用再重复。偶尔用，适合轻声说话、撒娇、叹气、情绪起伏的时候；每次回复最多 1 条（多发会被语音接口限流）。\n语音原话里要自然穿插声音表情标签，必须从下面的词表里原样选用，严禁自造：' + TTS_TAGS.map(function (x) { return '[' + x + ']'; }).join('、') + '。\n示例：[语音：语速放慢，轻声带着点委屈｜[轻笑]你怎么才回我呀，[叹气]我等了好久。]');
+  if (c.aiVoice && !c.offlineMode) push('发语音', '# 发语音\n想发语音消息时，把那一条单独写成一行：[语音：语气指令｜说的话]（不指定语气时也可直接写 [语音：说的话]）。\n「语气指令」用来控制这条语音的音量、语速和情绪强度（不会被念出来，也不会显示在文字里），必须控制在一句话内，只写怎么说（例如：语速放慢，轻声撒娇 / 生气，声音大一点），不要写音色要求。\n竖线后面是语音里说的原话（口语、带语气词），会自动显示成文字，不用再重复。偶尔用，适合轻声说话、撒娇、叹气、情绪起伏的时候；想说的话较长时，像微信发语音一样拆成几条简短的语音分开发（每条十几到三十字左右，不要把一大段全塞进一条长语音里），每次回复最多 5 条。\n语音原话里要自然穿插声音表情标签，必须从下面的词表里原样选用，严禁自造：' + TTS_TAGS.map(function (x) { return '[' + x + ']'; }).join('、') + '。\n示例：[语音：语速放慢，轻声带着点委屈｜[轻笑]你怎么才回我呀，[叹气]我等了好久。]');
   if (ctx.dictate) push('听写', '# 听写（必须）\n用户发来的 ' + ctx.dictate + ' 条语音还没有文字。请在回复的最最开头，按语音出现的顺序，为每条语音各自写一对独立的 <听写>…</听写> 标签（一共必须有 ' + ctx.dictate + ' 对标签，每条语音独占一对，严禁把多条语音合并写进同一个 <听写> 标签里；逐字写，不翻译、不润色；完全听不清就写 听不清）。\n示例（2 条语音时）：\n<听写>第一条语音原话</听写>\n<听写>第二条语音原话</听写>\n写完全部 ' + ctx.dictate + ' 对标签后再正常回复；标签里的字不要在正文里重复，标签本身用户看不到。');
   if (ctx.voice === 'audio') push('语音消息', '# 语音消息\n用户的语音会直接以音频发给你（标着「[用户发来一条语音…]」的那条）：请真的去听——语气、情绪、语速、停顿、背景声音，再自然地回应。不要念出「语气」「音频」这类词，也不要复述括号里的提示。历史里更早的语音只剩文字。听不清就坦白说没听清。');
   else if (ctx.voice) push('语音消息', '# 语音消息\n用户发来的「[语音 N秒，语气：…] 文字」是语音消息：方括号里是时长和语气提示（根据音量、语速、停顿粗略估计的，仅供参考），后面才是说的内容。请结合语气和内容自然回应，不要把方括号里的提示原样复述。如果写着「没有转成文字」，就说你没听清，让对方再说一遍或打字。');
@@ -438,7 +438,7 @@ function buildDepth(ctx) {
   if (ctx.periodText) L.push(ctx.periodText);
   if (!off && ctx.stickers && ctx.stickers.length) L.push('可发送的表情包（想发就单独一行写 [表情包：名称]，名称只能从这里选，不要自己编）：' + ctx.stickers.map(function (st) { return st.name; }).join('、'));
   var tail = off ? '先回应用户最新的一条消息，再按写作要求展开。'
-    : '格式提醒：每条消息单独一行，最多 60 条；先回应用户最新的一条消息，再说别的；引用某句话写 [引用：原话片段]你的回复；' + (c.aiVoice ? '语音单独一行写 [语音：说的话]（每次最多 1 条）；' : '') + '表情包写 [表情包：名称]；直接输出纯文本，特殊内容用标签，不要用 JSON，不要输出任何英文思考或说明。';
+    : '格式提醒：每条消息单独一行，最多 60 条；先回应用户最新的一条消息，再说别的；引用某句话写 [引用：原话片段]你的回复；' + (c.aiVoice ? '语音单独一行写 [语音：语气指令｜说的话]（长语音拆成多条短语音，每次最多 5 条）；' : '') + '表情包写 [表情包：名称]；直接输出纯文本，特殊内容用标签，不要用 JSON，不要输出任何英文思考或说明。';
   if (!L.length) return tail;
   return '【背景资料——只有你知道，不是聊天内容。除非和用户正在聊的话题有关，否则不要提起，更不要复述这些提示。】\n' + L.join('\n\n') + '\n\n' + tail;
 }
@@ -517,11 +517,11 @@ function parseReplyLines(lines, pool, voiceOn) {
     var q = ln.match(RE_QUOTE) || ln.match(RE_QUOTE2), quote = null;
     if (q) { if (!q[2]) { pendQ = q[1]; return; } quote = q[1]; ln = q[2]; }   /* 引用单独占一行：套到下一条文字上 */
     else if (pendQ) { quote = pendQ; pendQ = null; }
-    /* 语音：认 [语音：语气｜说的话] 与旧格式 [语音：说的话]；每轮只留第一条，多出来的当普通文字 */
+    /* 语音：认 [语音：语气｜说的话] 与旧格式 [语音：说的话]；每轮最多留 5 条，多出来的当普通文字 */
     var vo = voiceOn && RE_VOICE_OPEN.test(ln) ? ln.replace(RE_VOICE_OPEN, '').replace(/^[\]】］)）]\s*/, '').replace(/\s*[\]】］)）]\s*$/, '').trim() : null;
     if (vo) {
       var vp = splitVoicePayload(vo);
-      if (voices === 0) { voices++; out.push({ type: 'voice', content: vp.text, meta: Object.assign({ tts: true, duration: estSpeakSecs(vp.text) }, vp.instructions ? { instructions: vp.instructions } : {}, quote ? { quote: { content: quote } } : {}) }); return; }
+      if (voices < 5) { voices++; out.push({ type: 'voice', content: vp.text, meta: Object.assign({ tts: true, duration: estSpeakSecs(vp.text) }, vp.instructions ? { instructions: vp.instructions } : {}, quote ? { quote: { content: quote } } : {}) }); return; }
       ln = stripVoiceTags(vp.text) || vp.text;
     }
     out.push({ type: 'text', content: ln, meta: quote ? { quote: { content: quote } } : undefined });
@@ -2083,6 +2083,7 @@ async function freeTranslate(text, from, to, opts) {
     try {
       var chunks = trChunks(text, prov.maxBytes || 0), outs = [];
       for (var c = 0; c < chunks.length; c++) {
+        if (c > 0 && pi > 0) await sleep(400);
         var csl = pi === 1 ? (from && from !== 'auto' ? sl : 'auto') : sl;
         var o1 = await prov.run(chunks[c], csl, to);
         if (/\n$/.test(chunks[c]) && !/\n$/.test(o1)) o1 += '\n';
@@ -2110,7 +2111,7 @@ async function trMixed(text, cfg, force) {
     if (c.kana > 0) return freeTranslate(src, (cfg.from && cfg.from !== 'auto') ? cfg.from : 'ja', cfg.to, opts);
     var hasForeign = c.hasLatinWord || c.ko > 0 || c.ru > 0 || c.ar > 0 || c.th > 0;
     if (c.zh > 0 && hasForeign) {
-      var parts = src.split(RE_FOREIGN_SEG), out = '';
+      var parts = src.split(RE_FOREIGN_SEG), out = '', segSent = 0;
       for (var i = 0; i < parts.length; i++) {
         var p = parts[i];
         if (i % 2 === 1 && p) {
@@ -2121,7 +2122,7 @@ async function trMixed(text, cfg, force) {
           else if (pc.ar > 0) segFrom = 'ar';
           else if (pc.th > 0) segFrom = 'th';
           else if (pc.hasLatinWord) segFrom = (cfg.from && cfg.from !== 'auto' && trScript(cfg.from) === 'latin') ? cfg.from : 'auto';
-          if (segFrom && body) out += (await freeTranslate(body, segFrom, cfg.to, opts)) + tail;
+          if (segFrom && body) { if (segSent++ > 0) await sleep(400); out += (await freeTranslate(body, segFrom, cfg.to, opts)) + tail; }
           else out += p;
         } else out += p;
       }
@@ -2139,7 +2140,7 @@ function queueTranslate(m, host, foot, cfg) {
   trChain = trChain.then(function () {
     if (gen !== trGen || (host && host.isConnected === false)) return;
     return translateMsg(m, host, foot, cfg);
-  }).then(function () { if (gen === trGen) return sleep(120); });
+  }).then(function () { if (gen === trGen) return sleep(800); });
 }
 function trSame(a, b) { var n = function (x) { return String(x || '').replace(/[\s\u3000，。,.!！?？、…~～"“”'‘’《》「」『』（）()\-—:：;；]/g, '').toLowerCase(); }; return n(a) === n(b); }
 function trSourceText(m) {
