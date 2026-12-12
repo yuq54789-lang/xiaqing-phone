@@ -3421,13 +3421,10 @@ async function buildPrompt(char, opt) {
   var hasVoice = history.some(function (m) { return m.type === 'voice' && m.role === 'user' && m.meta && m.meta.audio; });
   var allBooks = await dbAll('worldBooks');
   var books = allBooks.filter(function (b) { return (char.worldBookIds || []).indexOf(b.id) !== -1; });
-  var entries = [];
-  books.forEach(function (b) {
-    (b.entries || []).forEach(function (e) {
-      if (e.enabled === false || !e.content) return;
-      entries.push({ book: b.name || '世界书', title: e.title || '', content: String(e.content), always: true });
-    });
-  });
+  var scanN = Number(settings.scanDepth) > 0 ? Number(settings.scanDepth) : 5;
+  var maxWb = Number(settings.worldBookMaxChars) > 0 ? Number(settings.worldBookMaxChars) : 6000;
+  var scanTexts = history.slice(-scanN).map(function (m) { return msgToText(m); });
+  var entries = triggeredEntries(books, scanTexts, maxWb);
   var allMemRows = await memLoad(char.id), nowMemTs = Date.now();
   var mem = memForPrompt(allMemRows);
   var memSplit = memSplitHotCold(mem.auto, settings.memHotDays, nowMemTs);
