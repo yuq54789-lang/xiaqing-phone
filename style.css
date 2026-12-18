@@ -984,14 +984,17 @@ input, textarea, [contenteditable], #errpop .e-body, .selectable { -webkit-user-
 }
 #msgs .row:not(.me) .bubble:not(.sticker):not(.image):not(.transfer):not(.offline)::after { left: -6px; transform: translateY(-65%) scaleX(-1); }
 #msgs .row.me .bubble:not(.sticker):not(.image):not(.transfer):not(.offline)::after { right: -6px; }
-
 /* =====================================================================
  * 朋友圈 & 个人主页：清透淡白磨砂风格（不发黄不发绿、白天/黑夜自动适配）
  * ===================================================================== */
 #s-moments, #s-me {
   --mo-bg: color-mix(in srgb, var(--card) 80%, var(--bg));
-  position: relative;
   background: var(--mo-bg);
+}
+#moments-body, #me-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 #s-moments > .bar, #s-me > .bar {
   position: absolute;
