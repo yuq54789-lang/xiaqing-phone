@@ -915,6 +915,28 @@ input, textarea, [contenteditable], #errpop .e-body, .selectable { -webkit-user-
   backdrop-filter: blur(var(--模糊度)) saturate(1.5);
   -webkit-backdrop-filter: blur(var(--模糊度)) saturate(1.5);
 }
+/* 多选时输入框已隐藏：让多选栏落回底部并去掉卡片内多余安全区留白，同时垫高消息区底部以便选中最底下的消息 */
+#s-chat > #selbar {
+  bottom: calc(var(--底栏离底距离) + env(safe-area-inset-bottom));
+  padding: 10px 12px;
+}
+#s-chat.selecting > #msgs {
+  padding-bottom: calc(160px + var(--底栏离底距离) + env(safe-area-inset-bottom));
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent calc(40px + env(safe-area-inset-top)),
+    #000 calc(86px + env(safe-area-inset-top)),
+    #000 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0px,
+    transparent calc(40px + env(safe-area-inset-top)),
+    #000 calc(86px + env(safe-area-inset-top)),
+    #000 100%
+  );
+}
 
 /* 4. 默认薄荷底角小尖气泡 + 头像大小 + 时间戳（白天/黑夜自动适配） */
 #msgs {
