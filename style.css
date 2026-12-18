@@ -984,3 +984,118 @@ input, textarea, [contenteditable], #errpop .e-body, .selectable { -webkit-user-
 }
 #msgs .row:not(.me) .bubble:not(.sticker):not(.image):not(.transfer):not(.offline)::after { left: -6px; transform: translateY(-65%) scaleX(-1); }
 #msgs .row.me .bubble:not(.sticker):not(.image):not(.transfer):not(.offline)::after { right: -6px; }
+
+/* =====================================================================
+ * 朋友圈 & 个人主页：清透淡白磨砂风格（不发黄不发绿、白天/黑夜自动适配）
+ * ===================================================================== */
+#s-moments, #s-me {
+  --mo-bg: color-mix(in srgb, var(--card) 80%, var(--bg));
+  position: relative;
+  background: var(--mo-bg);
+}
+#s-moments > .bar, #s-me > .bar {
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  z-index: 15;
+  background: color-mix(in srgb, var(--card) 72%, transparent);
+  backdrop-filter: blur(18px) saturate(1.25);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 7%, transparent);
+}
+#s-moments .ltabs, #s-me .ltabs {
+  background: color-mix(in srgb, var(--card) 78%, transparent);
+  backdrop-filter: blur(18px) saturate(1.25);
+  -webkit-backdrop-filter: blur(18px) saturate(1.25);
+  border-top: 1px solid color-mix(in srgb, var(--ink) 7%, transparent);
+}
+#s-moments .mo-cover, #s-me .mo-cover {
+  position: relative;
+  width: 100%;
+  height: 265px;
+  margin: 0 0 36px 0;
+  border-radius: 0;
+  overflow: visible;
+}
+#s-me #me-body .mo-cover {
+  margin-bottom: 0;
+}
+#s-moments .mo-cover::after, #s-me .mo-cover::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  height: 54px;
+  background: linear-gradient(to bottom, transparent, var(--mo-bg));
+  pointer-events: none;
+}
+#s-moments .mo-cover-me, #s-me .me-head {
+  position: relative;
+  z-index: 2;
+}
+#s-moments .mo-cover-me {
+  position: absolute;
+  right: 14px;
+  bottom: -24px;
+}
+#s-moments .mo-cover-me .avatar, #s-me .me-head .mo-big {
+  border: 2.5px solid var(--card);
+  box-shadow: 0 6px 16px rgba(15, 23, 42, .12);
+}
+#s-moments .mo-cover-me .avatar {
+  border-radius: 14px;
+}
+#s-moments .mo-feed {
+  padding: 0 12px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+#s-moments .mo-item,
+#s-me .me-stats,
+#s-me .group,
+#s-me .mo-feed.in-card {
+  background: color-mix(in srgb, var(--card) 86%, transparent);
+  backdrop-filter: blur(16px) saturate(1.15);
+  -webkit-backdrop-filter: blur(16px) saturate(1.15);
+  border: 1px solid color-mix(in srgb, var(--ink) 8%, transparent);
+  border-radius: 18px;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, .05);
+}
+#s-moments .mo-item {
+  padding: 14px;
+}
+#s-moments .mo-item .avatar {
+  border-radius: 10px;
+}
+#s-moments .mo-more, #s-me .mo-more {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+  border-radius: 999px;
+  padding: 2px 12px;
+}
+#s-moments .mo-box, #s-me .mo-box {
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+  border-radius: 12px;
+  padding: 8px 12px;
+}
+#s-me .me-stats {
+  margin: 12px 14px 12px;
+  padding: 14px 16px;
+}
+#s-me .pad {
+  padding-top: 2px;
+}
+#s-me .mo-feed.in-card {
+  overflow: hidden;
+}
+#s-me .mo-feed.in-card .mo-item {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ink) 7%, transparent);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 14px;
+}
+#s-me .mo-feed.in-card .mo-item:last-child {
+  border-bottom: 0;
+}
