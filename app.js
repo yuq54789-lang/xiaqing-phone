@@ -5245,6 +5245,22 @@ async function exportWorldBooks() {
       h('button', { class: 'btn', text: 'Word', onclick: function () { closeSheet(); downloadBlob('世界书-' + day + '.docx', makeDocx(wbToText(books))); } }),
       h('button', { class: 'btn', text: '取消', onclick: closeSheet }))]);
 }
+function exportSingleWorldBook(book) {
+  if (!book) return;
+  var clean = { id: book.id, name: book.name || '未命名', categoryId: book.categoryId == null ? null : book.categoryId, entries: book.entries || [] };
+  var safeName = String(clean.name).replace(/[\\/:*?"<>|]/g, '_').trim() || '未命名';
+  var day = new Date().toISOString().slice(0, 10);
+  var fname = '世界书-' + safeName + '-' + day;
+  openSheet([
+    h('h3', { text: '导出世界书「' + clean.name + '」' }),
+    h('div', { class: 'hint', style: 'font-size:12.5px;color:var(--sub);margin-bottom:8px', text: '共 ' + clean.entries.length + ' 条。JSON 保留全部信息（含是否启用）；txt 和 Word 是可读格式，方便自己编辑后再导入。' }),
+    h('div', { class: 'btn-row' },
+      h('button', { class: 'btn primary', text: 'JSON', onclick: function () { closeSheet(); downloadBlob(fname + '.json', new Blob([JSON.stringify({ format: 'myphone-v1', worldBooks: [clean] }, null, 1)], { type: 'application/json' })); } }),
+      h('button', { class: 'btn', text: 'txt', onclick: function () { closeSheet(); downloadBlob(fname + '.txt', new Blob([wbToText([clean])], { type: 'text/plain' })); } }),
+      h('button', { class: 'btn', text: 'Word', onclick: function () { closeSheet(); downloadBlob(fname + '.docx', makeDocx(wbToText([clean]))); } }),
+      h('button', { class: 'btn', text: '取消', onclick: closeSheet }))
+  ]);
+}
 
 /* ---------- 世界书 ---------- */
 /* 书卡：一行 4 本、悬浮的小书，封面就是名字 */
@@ -5283,6 +5299,8 @@ async function editWb(id) { wbEditing = await dbGet('worldBooks', id); go('s-wbe
 onShow['s-wbedit'] = function () {
   if (!wbEditing) return;
   var b = wbEditing, body = $('wbedit-body'); body.innerHTML = '';
+  body.appendChild(h('div', { class: 'btn-row', style: 'margin-bottom:10px' },
+    h('button', { class: 'btn', text: '导出这本（json / txt / Word）', onclick: function () { exportSingleWorldBook(b._collect ? b._collect() : b); } })));
   var name = h('input', { type: 'text', value: b.name });
   body.appendChild(h('div', { class: 'group' }, field('世界书名称', name)));
   var holder = h('div', {}), rows = [];
