@@ -1636,20 +1636,45 @@ function shortTime(ts) {
   if (d.toDateString() === n.toDateString()) return d.toTimeString().slice(0, 5);
   return (d.getMonth() + 1) + '/' + d.getDate();
 }
+function lastVisibleMessages(cids) {
+  return new Promise(function (res, rej) {
+    var out = {};
+    if (!cids.length) return res(out);
+    var tx = db.transaction('messages'), idx = tx.objectStore('messages').index('byChar');
+    tx.oncomplete = function () { res(out); };
+    tx.onerror = tx.onabort = function () { rej(tx.error); };
+    cids.forEach(function (cid) {
+      var range = IDBKeyRange.bound([cid, -Infinity, ''], [cid, Infinity, '\uffff']);
+      var step = 0, req = idx.openCursor(range, 'prev');
+      req.onsuccess = function () {
+        var c = req.result;
+        if (!c || step >= 8) return;
+        step++;
+        var m = c.value;
+        if (!m.hidden && m.type !== 'system') { out[cid] = m; return; }
+        c.continue();
+      };
+    });
+  });
+}
+var renderListSeq = 0;
 async function renderList() {
-  chars = await dbAll('characters');
-  var box = $('char-list'); box.innerHTML = '';
+  var seq = ++renderListSeq;
+  var list = await dbAll('characters');
+  if (seq !== renderListSeq) return;
+  chars = list;
+  var box = $('char-list');
   if (!chars.length) {
+    box.innerHTML = '';
     box.appendChild(h('div', { class: 'empty' }, '还没有角色\n', h('br'), '点右上角 ＋ 新建，或点下方「导入数据」\n导入 myphone-v1.json'));
     box.firstChild.style.whiteSpace = 'pre-line';
     return;
   }
-  var rows = [];
-  for (var i = 0; i < chars.length; i++) {
-    var last = (await pageMessages(chars[i].id, null, 8)).filter(function (m) { return !m.hidden && m.type !== 'system'; }).pop();
-    rows.push({ c: chars[i], last: last });
-  }
+  var lastMap = await lastVisibleMessages(chars.map(function (c) { return c.id; }));
+  if (seq !== renderListSeq) return;
+  var rows = chars.map(function (c) { return { c: c, last: lastMap[c.id] }; });
   rows.sort(function (a, b) { return (b.c.pinned ? 1 : 0) - (a.c.pinned ? 1 : 0) || ((b.last && b.last.ts) || 0) - ((a.last && a.last.ts) || 0); });
+  var frag = document.createDocumentFragment();
   rows.forEach(function (r) {
     var prev = r.last ? (r.last.role === 'user' ? '我：' : '') + (r.last.type === 'voice' && r.last.role === 'assistant' ? '[语音] ' + stripVoiceTags(r.last.content) : msgToText(r.last)).replace(/\n/g, ' ') : '还没有消息';
     var tm = h('div', { class: 'time' }, r.last ? shortTime(r.last.ts) : '');
@@ -1660,8 +1685,10 @@ async function renderList() {
     bindLongPress(rowEl, function () {
       menuSheet(r.c.name, [[r.c.pinned ? '取消置顶' : '置顶', async function () { r.c.pinned = !r.c.pinned; await dbPut('characters', r.c); renderList(); toast(r.c.pinned ? '已置顶' : '已取消置顶'); }], ['角色设置', function () { editChar(r.c.id); }]]);
     });
-    box.appendChild(rowEl);
+    frag.appendChild(rowEl);
   });
+  box.innerHTML = '';
+  box.appendChild(frag);
   refreshBadges();
 }
 onShow['s-list'] = renderList;
@@ -3637,13 +3664,38 @@ async function regenerate() {
   for (var j = 0; j < del.length; j++) await dbDel('messages', del[j].id);
   await reloadChat(); generateReply(true);
 }
+function deleteCharMessages(cid) {
+  dbDirty = true;
+  return new Promise(function (res, rej) {
+    var range = IDBKeyRange.bound([cid, -Infinity, ''], [cid, Infinity, '\uffff']);
+    var tx = db.transaction('messages', 'readwrite'), os = tx.objectStore('messages'), idx = os.index('byChar');
+    tx.oncomplete = function () { res(); };
+    tx.onerror = tx.onabort = function () { rej(tx.error); };
+    if (typeof idx.getAllKeys === 'function') {
+      var req = idx.getAllKeys(range);
+      req.onsuccess = function () {
+        var keys = req.result || [];
+        for (var i = 0; i < keys.length; i++) os.delete(keys[i]);
+      };
+    } else {
+      var curReq = idx.openKeyCursor(range);
+      curReq.onsuccess = function () {
+        var c = curReq.result;
+        if (c) { os.delete(c.primaryKey); c.continue(); }
+      };
+    }
+  });
+}
 async function clearChat() {
   if (rounds[cur.id]) { rounds[cur.id].active = false; rounds[cur.id].pending = null; }
-  var all = await pageMessages(cur.id, null, 1e9);
-  var tx = db.transaction('messages', 'readwrite'), os = tx.objectStore('messages');
-  all.forEach(function (m) { os.delete(m.id); });
-  await new Promise(function (r) { tx.oncomplete = r; });
-  reloadChat(); iosAlert('已清空', '聊天记录已清空');
+  toast('正在清空…');
+  try {
+    await deleteCharMessages(cur.id);
+    await reloadChat();
+    iosAlert('已清空', '聊天记录已清空');
+  } catch (e) {
+    iosAlert('清空失败', (e && e.message) || '请重试');
+  }
 }
 
 /* ---------- 消息提示音 / 未读红点 / 顶部通知条 / 系统通知 ---------- */
