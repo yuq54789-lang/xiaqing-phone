@@ -1,5 +1,5 @@
 /* ==========================================================================
- * 夏青Phone · 文游模式扩展 v3.0 (vn-mode.js)
+ * 夏青Phone · 文游模式扩展 v3.2 (vn-mode.js)
  * --------------------------------------------------------------------------
  * 零侵入 app.js，升级仅需覆盖本文件：
  * 1. 主角（我）与 AI 共用同一个文游对话框轮流显示（支持文字/图片/表情包/语音）。
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '3.0';
+  var VERSION = '3.2';
   var DB_NAME = 'xiaqing-vn-assets';
   var DB_STORE = 'char_vn';
   var DB_VER = 1;
@@ -117,7 +117,11 @@
     typingPoll: null,
     prefs: loadPrefs(),
     assets: defaultAssets(),
-    audioCtx: null
+    audioCtx: null,
+    isSelfChime: false,
+    allowVoiceUntil: 0,
+    fullHeight: window.innerHeight || 800,
+    kbOpen: false
   };
 
   function defaultAssets() {
@@ -244,8 +248,44 @@
       gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.22);
       osc1.connect(gain1);
       gain1.connect(ctx.destination);
-      osc1.start(now);
+      state.isSelfChime = true;
+      try { osc1.start(now); } finally { state.isSelfChime = false; }
       osc1.stop(now + 0.24);
+    } catch (_) { state.isSelfChime = false; }
+  }
+
+  /* 文游模式开启时，自动屏蔽后台普通气泡页的提示音，避免与文游提示音/节奏冲突（不影响音乐与语音播报） */
+  function installSoundGuard() {
+    if (window.__xqvnSoundGuard) return;
+    window.__xqvnSoundGuard = true;
+    try {
+      if (window.OscillatorNode && OscillatorNode.prototype && OscillatorNode.prototype.start) {
+        var origOscStart = OscillatorNode.prototype.start;
+        OscillatorNode.prototype.start = function () {
+          if (state.active && !state.isSelfChime) {
+            return;
+          }
+          return origOscStart.apply(this, arguments);
+        };
+      }
+    } catch (_) {}
+    try {
+      if (window.HTMLMediaElement && HTMLMediaElement.prototype && HTMLMediaElement.prototype.play) {
+        var origMediaPlay = HTMLMediaElement.prototype.play;
+        HTMLMediaElement.prototype.play = function () {
+          if (state.active && !state.isSelfChime && Date.now() > state.allowVoiceUntil) {
+            var isMusic = false;
+            try { isMusic = !!(this.closest && this.closest('#s-music, #music-mini, #listen-pop')); } catch (_) {}
+            var dur = this.duration;
+            var src = String(this.currentSrc || this.src || '');
+            var looksLikeShortChime = (!isMusic) && ((dur > 0 && dur < 2.2) || /notif|ding|beep|msg|tone|pop|chime/i.test(src) || (src.indexOf('data:audio/') === 0 && src.length < 45000));
+            if (looksLikeShortChime) {
+              return Promise.resolve();
+            }
+          }
+          return origMediaPlay.apply(this, arguments);
+        };
+      }
     } catch (_) {}
   }
 
@@ -335,6 +375,7 @@
 
   function triggerNativeVoicePlay(msgId, btnEl) {
     if (!msgId) return false;
+    state.allowVoiceUntil = Date.now() + 60000;
     var row = document.querySelector('#msgs .row[data-id="' + msgId + '"]');
     if (!row) {
       notify('未找到对应的语音节点，可切回气泡播放');
@@ -575,7 +616,8 @@ body.xqvn-open #s-chat > #listen-pop {
 #${OVERLAY_ID} * { box-sizing: border-box; }
 #${OVERLAY_ID}[hidden] { display: none !important; }
 .xqvn-bg {
-  position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1;
+  position: absolute; top: 0; left: 0; width: 100%; height: var(--xqvn-full-h, 100vh);
+  object-fit: cover; z-index: 1;
   transition: opacity 0.4s ease;
 }
 .xqvn-bg[hidden] { display: none; }
@@ -648,7 +690,7 @@ body.xqvn-open #s-chat > #listen-pop {
   color: #fff; display: flex; align-items: center; justify-content: center;
 }
 .xqvn-stage {
-  position: absolute; inset: 0; z-index: 5;
+  position: absolute; top: 0; left: 0; right: 0; height: var(--xqvn-full-h, 100vh); z-index: 5;
   display: flex; align-items: flex-end; justify-content: center;
   pointer-events: none; overflow: hidden;
 }
@@ -656,14 +698,14 @@ body.xqvn-open #s-chat > #listen-pop {
   position: relative;
   max-height: 85%; max-width: 94%;
   display: flex; align-items: flex-end; justify-content: center;
-  transform-origin: bottom center;
+  transform-origin: 50% 42%;
   transform: translate(var(--xqvn-x, 0px), var(--xqvn-y, 20px)) scale(var(--xqvn-s, 1.02));
   transition: transform 0.2s ease;
   pointer-events: none;
 }
 .xqvn-sprite-wrap[hidden] { display: none !important; }
 .xqvn-sprite {
-  max-height: 82vh; max-width: 100%; object-fit: contain; transform-origin: bottom center;
+  max-height: calc(var(--xqvn-full-h, 100vh) * 0.82); max-width: 100%; object-fit: contain; transform-origin: bottom center;
   filter: drop-shadow(0 12px 24px rgba(15, 23, 42, 0.28));
   transition: opacity 0.28s ease;
   animation: xqvnBreathe 3.8s ease-in-out infinite;
@@ -809,6 +851,14 @@ body.xqvn-open #s-chat > #listen-pop {
   opacity: 0;
   transform: translateY(10px);
   pointer-events: none;
+}
+#${OVERLAY_ID}.kb-open .xqvn-dlg-wrap {
+  margin-bottom: 4px !important;
+}
+#${OVERLAY_ID}.kb-open .xqvn-dlg-box {
+  min-height: 68px;
+  max-height: 112px;
+  padding: 18px 14px 10px;
 }
 .xqvn-dlg-bar {
   display: flex; align-items: center; justify-content: space-between;
@@ -1145,10 +1195,11 @@ body.xqvn-open #s-chat > #listen-pop {
       '    <div class="xqvn-gallery" id="xqvn-sprite-gallery"></div>',
       '    <div class="xqvn-field-row"><label>立绘名称</label><input type="text" id="xqvn-sp-name" placeholder="如：开心、害羞、睡衣"></div>',
       '    <div class="xqvn-field-row"><label>绑定场景</label><select id="xqvn-sp-bind"></select></div>',
-      '    <div class="xqvn-slider-row"><span>立绘大小</span><input type="range" id="xqvn-scale" min="0.55" max="1.65" step="0.02" value="1.02"><span id="xqvn-scale-v">102%</span></div>',
-      '    <div class="xqvn-slider-row"><span>上下位置</span><input type="range" id="xqvn-y" min="-140" max="180" step="2" value="20"><span id="xqvn-y-v">20px</span></div>',
-      '    <div class="xqvn-slider-row"><span>左右位置</span><input type="range" id="xqvn-x" min="-150" max="150" step="2" value="0"><span id="xqvn-x-v">0px</span></div>',
+      '    <div class="xqvn-slider-row"><span>立绘大小</span><input type="range" id="xqvn-scale" min="0.4" max="2.2" step="0.02" value="1.02"><span id="xqvn-scale-v">102%</span></div>',
+      '    <div class="xqvn-slider-row"><span>上下位置</span><input type="range" id="xqvn-y" min="-360" max="420" step="2" value="20"><span id="xqvn-y-v">20px</span></div>',
+      '    <div class="xqvn-slider-row"><span>左右位置</span><input type="range" id="xqvn-x" min="-260" max="260" step="2" value="0"><span id="xqvn-x-v">0px</span></div>',
       '    <div class="xqvn-sheet-btns">',
+      '      <button type="button" class="xqvn-btn-ghost" id="xqvn-btn-spreset">重置位置</button>',
       '      <button type="button" class="xqvn-btn-primary" id="xqvn-btn-calib">' + ICO.target + ' 校准身体互动点位</button>',
       '    </div>',
       '  </div>',
@@ -1254,6 +1305,7 @@ body.xqvn-open #s-chat > #listen-pop {
       yV: document.getElementById('xqvn-y-v'),
       x: document.getElementById('xqvn-x'),
       xV: document.getElementById('xqvn-x-v'),
+      btnSpReset: document.getElementById('xqvn-btn-spreset'),
       btnCalib: document.getElementById('xqvn-btn-calib'),
       bgSheet: document.getElementById('xqvn-bg-sheet'),
       bgGallery: document.getElementById('xqvn-bg-gallery'),
@@ -1282,6 +1334,25 @@ body.xqvn-open #s-chat > #listen-pop {
     bindEvents();
     updateClock();
     setInterval(updateClock, 30000);
+  }
+
+  function syncViewportLock() {
+    var vh = (window.visualViewport && window.visualViewport.height) ? window.visualViewport.height : window.innerHeight;
+    var ih = window.innerHeight || vh;
+    var curH = Math.min(vh, ih);
+    var activeInput = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA');
+    // 只有未弹键盘时更新基准全屏高度（或者屏幕变高时更新，例如收起键盘/横竖屏切换）
+    if (!activeInput && curH >= state.fullHeight - 40) {
+      state.fullHeight = Math.max(curH, ih);
+    } else if (curH > state.fullHeight) {
+      state.fullHeight = curH;
+    }
+    var kbOpen = curH < state.fullHeight - 120;
+    state.kbOpen = kbOpen;
+    if (ui.overlay) {
+      ui.overlay.style.setProperty('--xqvn-full-h', state.fullHeight + 'px');
+      ui.overlay.classList.toggle('kb-open', kbOpen);
+    }
   }
 
   function applyPrefsToUi() {
@@ -1896,6 +1967,7 @@ body.xqvn-open #s-chat > #listen-pop {
         state.assets.enabled = true;
         saveCharVn(c.id, state.assets);
       }
+      syncViewportLock();
       applyVisualAssets();
       applyPrefsToUi();
       await syncMessages(true);
@@ -1952,6 +2024,16 @@ body.xqvn-open #s-chat > #listen-pop {
     });
 
     // 点位校准
+    ui.btnSpReset.addEventListener('click', function () {
+      var sp = currentSprite();
+      if (!sp) return;
+      sp.scale = 1.02;
+      sp.offsetX = 0;
+      sp.offsetY = 20;
+      saveCharVn(state.cid, state.assets);
+      applyVisualAssets();
+      notify('已重置当前立绘大小和位置');
+    });
     ui.btnCalib.addEventListener('click', openCalibration);
     ui.calibDone.addEventListener('click', closeCalibration);
     ui.calibHalf.addEventListener('click', function () {
@@ -2302,6 +2384,16 @@ body.xqvn-open #s-chat > #listen-pop {
     ui.histSheet.addEventListener('click', function (e) { if (e.target === ui.histSheet) ui.histSheet.hidden = true; });
 
     ui.lightbox.addEventListener('click', function () { ui.lightbox.hidden = true; });
+
+    // 监听键盘弹出/收起，锁定背景与立绘高度不缩水
+    window.addEventListener('resize', syncViewportLock);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', syncViewportLock);
+    window.addEventListener('orientationchange', function () {
+      state.fullHeight = window.innerHeight || 800;
+      setTimeout(syncViewportLock, 250);
+    });
+    ui.input.addEventListener('focus', function () { setTimeout(syncViewportLock, 120); });
+    ui.input.addEventListener('blur', function () { setTimeout(syncViewportLock, 180); });
   }
 
   /* -------------------- 监听主聊天变化 -------------------- */
@@ -2364,6 +2456,7 @@ body.xqvn-open #s-chat > #listen-pop {
 
   function boot() {
     installFetchInterceptor();
+    installSoundGuard();
     injectStyles();
     buildOverlay();
     startObservers();
