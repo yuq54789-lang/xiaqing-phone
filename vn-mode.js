@@ -1,9 +1,9 @@
 /* ==========================================================================
- * 夏青Phone · 文游模式扩展 v1.0 (vn-mode.js)
+ * 夏青Phone · 文游模式扩展 v1.1 (vn-mode.js)
  * --------------------------------------------------------------------------
- * 零侵入独立外挂：不修改 app.js 一行代码，直接复用当前聊天的消息、AI 接口、
- * 记忆归档、世界书与心声（thoughts）。
- * 同时暴露 window.XQ_VN.registerButton(...) 作为右侧扩展插槽底座。
+ * v1.1 修复：将文游界面挂载到 document.body（position: fixed 全屏覆盖），
+ * 彻底避开 style.css 中 #s-chat > * { position: relative } 导致的半屏挤压与
+ * 底部原输入框重叠问题。依然零侵入 app.js。
  * ========================================================================== */
 (function () {
   'use strict';
@@ -23,7 +23,6 @@
     aiList: [],
     aiCursor: -1,
     lastAiCount: 0,
-    pendingUserText: '',
     typingPoll: null,
     assets: { sprite: '', bg: '', scale: 1.02, offsetY: 20 },
     customButtons: []
@@ -98,7 +97,6 @@
     try { return typeof isTyping === 'function' && cid ? !!isTyping(cid) : false; } catch (_) { return false; }
   }
 
-  /* 读取图片：背景适当压缩为 JPEG 节省内存；立绘保留透明通道（PNG/WebP） */
   function readImageFile(file, isBg) {
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
@@ -106,7 +104,6 @@
       reader.onload = function () {
         var dataUrl = reader.result;
         if (!isBg) {
-          // 立绘保留原图透明通道（若尺寸超大则等比缩到 1600px 以内，避免手机 WebView 卡顿）
           var img = new Image();
           img.onload = function () {
             var maxSide = 1600;
@@ -126,7 +123,6 @@
           img.src = dataUrl;
           return;
         }
-        // 背景图压缩至最长边 1600px
         var bgImg = new Image();
         bgImg.onload = function () {
           var maxSide = 1600;
@@ -153,9 +149,10 @@
     return String(m.content || '').trim();
   }
 
-  /* -------------------- 样式注入（全部以 .xqvn- 隔离，不干扰主题 CSS） -------------------- */
+  /* -------------------- 样式注入（全屏 fixed 挂载于 body，彻底避免与 #s-chat 样式冲突） -------------------- */
   function injectStyles() {
-    if (document.getElementById(STYLE_ID)) return;
+    var old = document.getElementById(STYLE_ID);
+    if (old) old.remove();
     var css = `
 #${TOGGLE_ID} {
   font-size: 12px !important;
@@ -171,16 +168,35 @@
   white-space: nowrap !important;
   flex-shrink: 0 !important;
 }
+body.xqvn-open #s-chat > header.bar,
+body.xqvn-open #s-chat > #msgs,
+body.xqvn-open #s-chat > #composer,
+body.xqvn-open #s-chat > #quote-bar,
+body.xqvn-open #s-chat > #selbar,
+body.xqvn-open #s-chat > #plusmenu,
+body.xqvn-open #s-chat > #listen-pop {
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
 #${OVERLAY_ID} {
-  position: absolute;
-  inset: 0;
-  z-index: 45;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  background: linear-gradient(160deg, #1b2a4a 0%, #2b3f6b 52%, #1a243d 100%);
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  z-index: 80 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  background: linear-gradient(160deg, #1b2a4a 0%, #2b3f6b 52%, #1a243d 100%) !important;
   color: #1e293b;
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  box-sizing: border-box;
+}
+#${OVERLAY_ID} * {
+  box-sizing: border-box;
 }
 #${OVERLAY_ID}[hidden] {
   display: none !important;
@@ -204,6 +220,7 @@
 .xqvn-top {
   position: relative;
   z-index: 25;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -297,13 +314,13 @@
   top: 40%;
   left: 50%;
   transform: translate(-50%, -50%);
-  z-index: 6;
+  z-index: 12;
   padding: 10px 16px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.22);
   backdrop-filter: blur(10px);
   -webkit-backdrop-filter: blur(10px);
-  border: 1px dashed rgba(255, 255, 255, 0.65);
+  border: 1px dashed rgba(255, 255, 255, 0.7);
   color: #fff;
   font-size: 13px;
   cursor: pointer;
@@ -401,10 +418,11 @@
   background: rgba(255, 255, 255, 0.6);
   color: #2563eb;
 }
-.xqvn-spacer { flex: 1; pointer-events: none; }
+.xqvn-spacer { flex: 1; min-height: 0; pointer-events: none; }
 .xqvn-bottom {
   position: relative;
   z-index: 22;
+  flex-shrink: 0;
   padding: 0 11px calc(10px + env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
@@ -465,7 +483,7 @@
   min-height: 110px;
   max-height: 158px;
   border-radius: 20px;
-  background: rgba(255, 255, 255, 0.8);
+  background: rgba(255, 255, 255, 0.82);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   border: 1.5px solid rgba(255, 255, 255, 0.88);
@@ -497,10 +515,10 @@
   gap: 6px;
   padding: 5px 7px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(255, 255, 255, 0.9);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
-  border: 1.5px solid rgba(255, 255, 255, 0.92);
+  border: 1.5px solid rgba(255, 255, 255, 0.94);
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
 }
 .xqvn-input {
@@ -623,7 +641,7 @@
       else bar.appendChild(tbtn);
     }
 
-    // 2) 创建文游模式覆盖层
+    // 2) 创建文游模式全屏覆盖层，挂载到 document.body，避开 #s-chat 内部布局样式
     var wrap = document.createElement('div');
     wrap.id = OVERLAY_ID;
     wrap.hidden = true;
@@ -704,7 +722,13 @@
       '<input type="file" accept="image/*" id="xqvn-file-bg" hidden>'
     ].join('');
 
-    sc.appendChild(wrap);
+    // 插到 #sheet 之前，确保原版确认弹窗 #sheet 和 #toast 永远能盖在文游层之上
+    var sheetEl = document.getElementById('sheet');
+    if (sheetEl && sheetEl.parentNode) {
+      sheetEl.parentNode.insertBefore(wrap, sheetEl);
+    } else {
+      document.body.appendChild(wrap);
+    }
 
     ui = {
       overlay: wrap,
@@ -821,7 +845,6 @@
     }
     state.lastAiCount = state.aiList.length;
 
-    // 若最后一条是用户发的消息，显示轻量回显条
     var last = list[list.length - 1];
     if (last && last.role === 'user') {
       ui.userStrip.textContent = '我：' + formatMsgContent(last);
@@ -887,6 +910,7 @@
     }
     state.active = !!on;
     ui.overlay.hidden = !state.active;
+    document.body.classList.toggle('xqvn-open', state.active);
     if (c && persist) {
       saveCharVn(c.id, { enabled: state.active });
     }
@@ -1013,7 +1037,6 @@
     });
     ui.reply.addEventListener('click', replyViaNative);
 
-    // 立绘 / 背景弹窗
     function openSpriteSheet() { ui.spriteSheet.hidden = false; }
     ui.btnSprite.addEventListener('click', openSpriteSheet);
     ui.emptySprite.addEventListener('click', openSpriteSheet);
@@ -1094,7 +1117,6 @@
       notify('已清除当前角色背景');
     });
 
-    // 历史记录抽屉
     ui.btnHist.addEventListener('click', async function () {
       await syncMessages(false);
       var c = getCurChar();
@@ -1124,7 +1146,6 @@
       if (e.target === ui.histSheet) ui.histSheet.hidden = true;
     });
 
-    // 预留扩展插槽按钮
     ui.btnSlot.addEventListener('click', function () {
       notify('预留扩展插槽：后续新功能（衣柜/好感度/约会等）可直接挂载到这里');
     });
@@ -1144,12 +1165,10 @@
       }, 120);
     }
 
-    // 1) 监听 #msgs 变化：AI 新回复弹出或用户发消息时自动同步到文游对话框
     new MutationObserver(function () {
       scheduleSync(false);
     }).observe(msgs, { childList: true });
 
-    // 2) 监听 #s-chat 激活/退出：自动按该角色上次偏好恢复或刷新
     new MutationObserver(async function () {
       if (!isChatActive()) {
         if (state.active) setVnMode(false, false);
@@ -1166,9 +1185,9 @@
     }).observe(sc, { attributes: true, attributeFilter: ['class'] });
   }
 
-  /* -------------------- 对外暴露扩展插槽 API（供后续插件使用） -------------------- */
+  /* -------------------- 对外暴露扩展插槽 API -------------------- */
   window.XQ_VN = {
-    version: '1.0.0',
+    version: '1.1.0',
     isActive: function () { return state.active; },
     enter: function () { return setVnMode(true, true); },
     exit: function () { return setVnMode(false, true); },
