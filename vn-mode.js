@@ -1,5 +1,5 @@
 /* ==========================================================================
- * 夏青Phone · 文游模式扩展 v3.2 (vn-mode.js)
+ * 夏青Phone · 文游模式扩展 v3.4 (vn-mode.js)
  * --------------------------------------------------------------------------
  * 零侵入 app.js，升级仅需覆盖本文件：
  * 1. 主角（我）与 AI 共用同一个文游对话框轮流显示（支持文字/图片/表情包/语音）。
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '3.2';
+  var VERSION = '3.4';
   var DB_NAME = 'xiaqing-vn-assets';
   var DB_STORE = 'char_vn';
   var DB_VER = 1;
@@ -149,6 +149,8 @@
           scale: Number(sp.scale) || 1.02,
           offsetX: isNaN(Number(sp.offsetX)) ? 0 : Number(sp.offsetX),
           offsetY: isNaN(Number(sp.offsetY)) ? 20 : Number(sp.offsetY),
+          fadeBottom: isNaN(Number(sp.fadeBottom)) ? 0 : Number(sp.fadeBottom),
+          bottomMist: isNaN(Number(sp.bottomMist)) ? 0 : Number(sp.bottomMist),
           bindBgId: sp.bindBgId || '',
           hotspots: Array.isArray(sp.hotspots) && sp.hotspots.length ? sp.hotspots : presetHotspots('half')
         };
@@ -160,6 +162,8 @@
         scale: Number(raw.scale) || 1.02,
         offsetX: 0,
         offsetY: isNaN(Number(raw.offsetY)) ? 20 : Number(raw.offsetY),
+        fadeBottom: 0,
+        bottomMist: 0,
         bindBgId: '',
         hotspots: presetHotspots('half')
       }];
@@ -351,6 +355,13 @@
       reader.onerror = function () { reject(new Error('读取失败')); };
       reader.onload = function () {
         var dataUrl = reader.result;
+        var mime = String((file && file.type) || '').toLowerCase();
+        var fname = String((file && file.name) || '').toLowerCase();
+        // 动图（GIF / WebP / APNG）或循环视频原样保留，不经画布压成静态图
+        if (!isBg && (/gif|webp|video/.test(mime) || /\.(gif|webp|apng|webm|mp4|mov)$/.test(fname))) {
+          resolve(dataUrl);
+          return;
+        }
         var img = new Image();
         img.onload = function () {
           var maxSide = 1600;
@@ -704,14 +715,40 @@ body.xqvn-open #s-chat > #listen-pop {
   pointer-events: none;
 }
 .xqvn-sprite-wrap[hidden] { display: none !important; }
-.xqvn-sprite {
-  max-height: calc(var(--xqvn-full-h, 100vh) * 0.82); max-width: 100%; object-fit: contain; transform-origin: bottom center;
-  filter: drop-shadow(0 12px 24px rgba(15, 23, 42, 0.28));
-  transition: opacity 0.28s ease;
+.xqvn-sprite-stack {
+  position: relative;
+  display: flex; align-items: flex-end; justify-content: center;
+  max-width: 100%;
   animation: xqvnBreathe 3.8s ease-in-out infinite;
   will-change: transform;
+}
+.xqvn-sprite-blur {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%; object-fit: contain;
+  pointer-events: none;
+  filter: blur(var(--xqvn-blur, 0px));
+  opacity: var(--xqvn-blur-op, 0);
+  transform: scale(1.03);
+  -webkit-mask-image: linear-gradient(to bottom, transparent calc(100% - var(--xqvn-zone, 0%)), #000 calc(100% - var(--xqvn-zone, 0%) * 0.35), transparent 100%);
+  mask-image: linear-gradient(to bottom, transparent calc(100% - var(--xqvn-zone, 0%)), #000 calc(100% - var(--xqvn-zone, 0%) * 0.35), transparent 100%);
+}
+.xqvn-sprite-blur[hidden] { display: none !important; }
+.xqvn-sprite {
+  position: relative;
+  max-height: calc(var(--xqvn-full-h, 100vh) * 0.82); max-width: 100%; object-fit: contain; transform-origin: bottom center;
+  filter: drop-shadow(0 12px 24px rgba(15, 23, 42, 0.24));
+  transition: opacity 0.28s ease;
   pointer-events: auto;
   cursor: pointer;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - var(--xqvn-fade, 0%)), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - var(--xqvn-fade, 0%)), transparent 100%);
+}
+.xqvn-sprite[hidden] { display: none !important; }
+.xqvn-mist {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 46%; z-index: 7; pointer-events: none;
+  background: linear-gradient(to top, rgba(15, 23, 42, 0.72) 0%, rgba(15, 23, 42, 0.34) 48%, transparent 100%);
+  opacity: var(--xqvn-mist, 0);
+  transition: opacity 0.25s ease;
 }
 @keyframes xqvnBreathe {
   0%, 100% { transform: translateY(0px) scale(1, 1); }
@@ -1010,8 +1047,8 @@ body.xqvn-open #s-chat > #listen-pop {
   cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center;
 }
 .xqvn-thumb.active { border-color: #5ba4e6; box-shadow: 0 0 0 2px rgba(91, 164, 230, 0.25); }
-.xqvn-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.xqvn-thumb.sprite-thumb img { object-fit: contain; padding-bottom: 18px; }
+.xqvn-thumb img, .xqvn-thumb video { width: 100%; height: 100%; object-fit: cover; }
+.xqvn-thumb.sprite-thumb img, .xqvn-thumb.sprite-thumb video { object-fit: contain; padding-bottom: 18px; }
 .xqvn-thumb-lbl {
   position: absolute; bottom: 0; left: 0; right: 0;
   background: rgba(15, 23, 42, 0.62); color: #fff;
@@ -1132,8 +1169,9 @@ body.xqvn-open #s-chat > #listen-pop {
       '  <div class="xqvn-clock-dot" id="xqvn-clock-ico">' + ICO.moon + '</div>',
       '</div>',
       '<div class="xqvn-stage" id="xqvn-stage">',
-      '  <div class="xqvn-sprite-wrap" id="xqvn-sprite-wrap" hidden><img class="xqvn-sprite" id="xqvn-sprite" alt="角色立绘"></div>',
+      '  <div class="xqvn-sprite-wrap" id="xqvn-sprite-wrap" hidden><div class="xqvn-sprite-stack" id="xqvn-sprite-stack"><img class="xqvn-sprite-blur" id="xqvn-sprite-blur" alt="" hidden><video class="xqvn-sprite-blur" id="xqvn-sprite-vid-blur" autoplay loop muted playsinline hidden></video><img class="xqvn-sprite" id="xqvn-sprite" alt="角色立绘"><video class="xqvn-sprite" id="xqvn-sprite-vid" autoplay loop muted playsinline hidden></video></div></div>',
       '</div>',
+      '<div class="xqvn-mist" id="xqvn-mist"></div>',
       '<div class="xqvn-calib-layer" id="xqvn-calib-layer" hidden></div>',
       '<div class="xqvn-calib-bar" id="xqvn-calib-bar" hidden>',
       '  <span>拖动蓝点对齐部位</span>',
@@ -1198,6 +1236,8 @@ body.xqvn-open #s-chat > #listen-pop {
       '    <div class="xqvn-slider-row"><span>立绘大小</span><input type="range" id="xqvn-scale" min="0.4" max="2.2" step="0.02" value="1.02"><span id="xqvn-scale-v">102%</span></div>',
       '    <div class="xqvn-slider-row"><span>上下位置</span><input type="range" id="xqvn-y" min="-360" max="420" step="2" value="20"><span id="xqvn-y-v">20px</span></div>',
       '    <div class="xqvn-slider-row"><span>左右位置</span><input type="range" id="xqvn-x" min="-260" max="260" step="2" value="0"><span id="xqvn-x-v">0px</span></div>',
+      '    <div class="xqvn-slider-row"><span>底部柔散</span><input type="range" id="xqvn-fade" min="0" max="45" step="1" value="0"><span id="xqvn-fade-v">0%</span></div>',
+      '    <div class="xqvn-slider-row"><span>底部暗角</span><input type="range" id="xqvn-mist-r" min="0" max="100" step="5" value="0"><span id="xqvn-mist-v">0%</span></div>',
       '    <div class="xqvn-sheet-btns">',
       '      <button type="button" class="xqvn-btn-ghost" id="xqvn-btn-spreset">重置位置</button>',
       '      <button type="button" class="xqvn-btn-primary" id="xqvn-btn-calib">' + ICO.target + ' 校准身体互动点位</button>',
@@ -1235,7 +1275,7 @@ body.xqvn-open #s-chat > #listen-pop {
       '  </div>',
       '</div>',
       '<div class="xqvn-lightbox" id="xqvn-lightbox" hidden><img id="xqvn-lb-img" alt="预览"></div>',
-      '<input type="file" accept="image/*" id="xqvn-file-sprite" hidden>',
+      '<input type="file" accept="image/*,video/*" id="xqvn-file-sprite" hidden>',
       '<input type="file" accept="image/*" id="xqvn-file-bg" hidden>'
     ].join('');
 
@@ -1255,7 +1295,12 @@ body.xqvn-open #s-chat > #listen-pop {
       clockIco: document.getElementById('xqvn-clock-ico'),
       stage: document.getElementById('xqvn-stage'),
       spriteWrap: document.getElementById('xqvn-sprite-wrap'),
+      spriteStack: document.getElementById('xqvn-sprite-stack'),
+      spriteBlur: document.getElementById('xqvn-sprite-blur'),
+      spriteVidBlur: document.getElementById('xqvn-sprite-vid-blur'),
       sprite: document.getElementById('xqvn-sprite'),
+      spriteVid: document.getElementById('xqvn-sprite-vid'),
+      mist: document.getElementById('xqvn-mist'),
       calibLayer: document.getElementById('xqvn-calib-layer'),
       calibBar: document.getElementById('xqvn-calib-bar'),
       calibHalf: document.getElementById('xqvn-calib-half'),
@@ -1305,6 +1350,10 @@ body.xqvn-open #s-chat > #listen-pop {
       yV: document.getElementById('xqvn-y-v'),
       x: document.getElementById('xqvn-x'),
       xV: document.getElementById('xqvn-x-v'),
+      fade: document.getElementById('xqvn-fade'),
+      fadeV: document.getElementById('xqvn-fade-v'),
+      mistR: document.getElementById('xqvn-mist-r'),
+      mistV: document.getElementById('xqvn-mist-v'),
       btnSpReset: document.getElementById('xqvn-btn-spreset'),
       btnCalib: document.getElementById('xqvn-btn-calib'),
       bgSheet: document.getElementById('xqvn-bg-sheet'),
@@ -1417,26 +1466,77 @@ body.xqvn-open #s-chat > #listen-pop {
       ui.bg.removeAttribute('src');
     }
 
+    function applySoftEdge(fd, mistVal) {
+      var n = Math.max(0, Number(fd) || 0);
+      var blurPx = n > 0 ? Math.round(n * 0.56) : 0;
+      var zonePct = n > 0 ? Math.min(60, Math.round(n * 1.35)) : 0;
+      var sharpFadePct = n > 0 ? Math.round(n * 0.64) : 0;
+      ui.spriteStack.style.setProperty('--xqvn-blur', blurPx + 'px');
+      ui.spriteStack.style.setProperty('--xqvn-blur-op', n > 0 ? '0.95' : '0');
+      ui.spriteStack.style.setProperty('--xqvn-zone', zonePct + '%');
+      ui.sprite.style.setProperty('--xqvn-fade', sharpFadePct + '%');
+      ui.spriteVid.style.setProperty('--xqvn-fade', sharpFadePct + '%');
+      var mv = Math.max(0, Math.min(100, Number(mistVal) || 0));
+      ui.mist.style.setProperty('--xqvn-mist', (mv / 100).toFixed(2));
+    }
+
     var sp = currentSprite();
     if (sp && sp.dataUrl) {
-      ui.sprite.src = sp.dataUrl;
+      var isVid = sp.dataUrl.indexOf('data:video/') === 0;
+      if (isVid) {
+        ui.sprite.hidden = true;
+        ui.spriteBlur.hidden = true;
+        ui.sprite.removeAttribute('src');
+        ui.spriteBlur.removeAttribute('src');
+        if (ui.spriteVid.src !== sp.dataUrl) {
+          ui.spriteVid.src = sp.dataUrl;
+          ui.spriteVidBlur.src = sp.dataUrl;
+        }
+        ui.spriteVid.hidden = false;
+        ui.spriteVidBlur.hidden = false;
+        try { ui.spriteVid.play(); ui.spriteVidBlur.play(); } catch (_) {}
+      } else {
+        ui.spriteVid.hidden = true;
+        ui.spriteVidBlur.hidden = true;
+        ui.spriteVid.removeAttribute('src');
+        ui.spriteVidBlur.removeAttribute('src');
+        ui.sprite.src = sp.dataUrl;
+        ui.spriteBlur.src = sp.dataUrl;
+        ui.sprite.hidden = false;
+        ui.spriteBlur.hidden = false;
+      }
       ui.spriteWrap.hidden = false;
       ui.emptySprite.hidden = true;
       var s = Number(sp.scale) || 1.02;
       var x = isNaN(Number(sp.offsetX)) ? 0 : Number(sp.offsetX);
       var y = isNaN(Number(sp.offsetY)) ? 20 : Number(sp.offsetY);
+      var fd = isNaN(Number(sp.fadeBottom)) ? 0 : Number(sp.fadeBottom);
+      var mv = isNaN(Number(sp.bottomMist)) ? 0 : Number(sp.bottomMist);
       ui.spriteWrap.style.setProperty('--xqvn-s', s);
       ui.spriteWrap.style.setProperty('--xqvn-x', x + 'px');
       ui.spriteWrap.style.setProperty('--xqvn-y', y + 'px');
+      applySoftEdge(fd, mv);
       ui.scale.value = s;
       ui.scaleV.textContent = Math.round(s * 100) + '%';
       ui.y.value = y;
       ui.yV.textContent = y + 'px';
       ui.x.value = x;
       ui.xV.textContent = x + 'px';
+      ui.fade.value = fd;
+      ui.fadeV.textContent = fd + '%';
+      ui.mistR.value = mv;
+      ui.mistV.textContent = mv + '%';
     } else {
       ui.spriteWrap.hidden = true;
+      ui.sprite.hidden = true;
+      ui.spriteBlur.hidden = true;
+      ui.spriteVid.hidden = true;
+      ui.spriteVidBlur.hidden = true;
       ui.sprite.removeAttribute('src');
+      ui.spriteBlur.removeAttribute('src');
+      ui.spriteVid.removeAttribute('src');
+      ui.spriteVidBlur.removeAttribute('src');
+      ui.mist.style.setProperty('--xqvn-mist', '0');
       ui.emptySprite.hidden = false;
     }
 
@@ -1449,9 +1549,16 @@ body.xqvn-open #s-chat > #listen-pop {
     list.forEach(function (sp, idx) {
       var card = document.createElement('div');
       card.className = 'xqvn-thumb sprite-thumb' + (idx === state.assets.spriteIdx ? ' active' : '');
-      var img = document.createElement('img');
-      img.src = sp.dataUrl;
-      card.appendChild(img);
+      if (sp.dataUrl && sp.dataUrl.indexOf('data:video/') === 0) {
+        var vid = document.createElement('video');
+        vid.src = sp.dataUrl;
+        vid.muted = true; vid.loop = true; vid.autoplay = true; vid.playsInline = true;
+        card.appendChild(vid);
+      } else {
+        var img = document.createElement('img');
+        img.src = sp.dataUrl;
+        card.appendChild(img);
+      }
       var lbl = document.createElement('div');
       lbl.className = 'xqvn-thumb-lbl';
       lbl.textContent = sp.name || ('立绘' + (idx + 1));
@@ -1579,7 +1686,8 @@ body.xqvn-open #s-chat > #listen-pop {
     var sp = currentSprite();
     if (!sp) return;
     if (!Array.isArray(sp.hotspots) || !sp.hotspots.length) sp.hotspots = presetHotspots('half');
-    var rect = ui.sprite.getBoundingClientRect();
+    var activeSpEl = (ui.spriteVid && !ui.spriteVid.hidden) ? ui.spriteVid : ui.sprite;
+    var rect = activeSpEl.getBoundingClientRect();
     ui.calibLayer.style.left = rect.left + 'px';
     ui.calibLayer.style.top = rect.top + 'px';
     ui.calibLayer.style.width = rect.width + 'px';
@@ -1879,7 +1987,8 @@ body.xqvn-open #s-chat > #listen-pop {
     if (!sp) return;
     if (!Array.isArray(sp.hotspots) || !sp.hotspots.length) sp.hotspots = presetHotspots('half');
 
-    var rect = ui.sprite.getBoundingClientRect();
+    var activeSpEl = (ui.spriteVid && !ui.spriteVid.hidden) ? ui.spriteVid : ui.sprite;
+    var rect = activeSpEl.getBoundingClientRect();
     if (!rect.width || !rect.height) return;
     var rx = (e.clientX - rect.left) / rect.width;
     var ry = (e.clientY - rect.top) / rect.height;
@@ -2017,6 +2126,7 @@ body.xqvn-open #s-chat > #listen-pop {
 
     // 点击立绘互动
     ui.sprite.addEventListener('click', handleSpriteTouch);
+    ui.spriteVid.addEventListener('click', handleSpriteTouch);
     ui.btnTouch.addEventListener('click', function () {
       state.touchEnabled = !state.touchEnabled;
       ui.btnTouch.classList.toggle('active', state.touchEnabled);
@@ -2215,6 +2325,33 @@ body.xqvn-open #s-chat > #listen-pop {
     });
     ui.x.addEventListener('change', function () { saveCharVn(state.cid, state.assets); });
 
+    ui.fade.addEventListener('input', function () {
+      var sp = currentSprite();
+      if (!sp) return;
+      var v = parseInt(ui.fade.value, 10) || 0;
+      sp.fadeBottom = v;
+      var blurPx = v > 0 ? Math.round(v * 0.56) : 0;
+      var zonePct = v > 0 ? Math.min(60, Math.round(v * 1.35)) : 0;
+      var sharpFadePct = v > 0 ? Math.round(v * 0.64) : 0;
+      ui.spriteStack.style.setProperty('--xqvn-blur', blurPx + 'px');
+      ui.spriteStack.style.setProperty('--xqvn-blur-op', v > 0 ? '0.95' : '0');
+      ui.spriteStack.style.setProperty('--xqvn-zone', zonePct + '%');
+      ui.sprite.style.setProperty('--xqvn-fade', sharpFadePct + '%');
+      ui.spriteVid.style.setProperty('--xqvn-fade', sharpFadePct + '%');
+      ui.fadeV.textContent = v + '%';
+    });
+    ui.fade.addEventListener('change', function () { saveCharVn(state.cid, state.assets); });
+
+    ui.mistR.addEventListener('input', function () {
+      var sp = currentSprite();
+      if (!sp) return;
+      var v = parseInt(ui.mistR.value, 10) || 0;
+      sp.bottomMist = v;
+      ui.mist.style.setProperty('--xqvn-mist', (v / 100).toFixed(2));
+      ui.mistV.textContent = v + '%';
+    });
+    ui.mistR.addEventListener('change', function () { saveCharVn(state.cid, state.assets); });
+
     ui.fileSprite.addEventListener('change', async function (e) {
       var f = e.target.files && e.target.files[0];
       e.target.value = '';
@@ -2229,6 +2366,8 @@ body.xqvn-open #s-chat > #listen-pop {
           scale: 1.02,
           offsetX: 0,
           offsetY: 20,
+          fadeBottom: 0,
+        bottomMist: 0,
           bindBgId: '',
           hotspots: presetHotspots('half')
         });
