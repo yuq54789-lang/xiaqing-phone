@@ -1124,3 +1124,4 @@ input, textarea, [contenteditable], #errpop .e-body, .selectable { -webkit-user-
 #s-me .mo-feed.in-card .mo-item:last-child {
   border-bottom: 0;
 }
+.screen:not(.active) { display: none !important; }
