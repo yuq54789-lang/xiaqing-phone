@@ -1,5 +1,5 @@
 /* ==========================================================================
- * 夏青Phone · 文游模式扩展 v3.4 (vn-mode.js)
+ * 夏青Phone · 文游模式扩展 v3.5 (vn-mode.js)
  * --------------------------------------------------------------------------
  * 零侵入 app.js，升级仅需覆盖本文件：
  * 1. 主角（我）与 AI 共用同一个文游对话框轮流显示（支持文字/图片/表情包/语音）。
@@ -13,7 +13,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '3.4';
+  var VERSION = '3.5';
   var DB_NAME = 'xiaqing-vn-assets';
   var DB_STORE = 'char_vn';
   var DB_VER = 1;
@@ -1275,7 +1275,8 @@ body.xqvn-open #s-chat > #listen-pop {
       '  </div>',
       '</div>',
       '<div class="xqvn-lightbox" id="xqvn-lightbox" hidden><img id="xqvn-lb-img" alt="预览"></div>',
-      '<input type="file" accept="image/*,video/*" id="xqvn-file-sprite" hidden>',
+      '<input type="file" accept="image/*" id="xqvn-file-sprite" hidden>',
+      '<input type="file" accept="video/*,.gif,.webp,.apng" id="xqvn-file-sprite-any" hidden>',
       '<input type="file" accept="image/*" id="xqvn-file-bg" hidden>'
     ].join('');
 
@@ -1376,6 +1377,7 @@ body.xqvn-open #s-chat > #listen-pop {
       lightbox: document.getElementById('xqvn-lightbox'),
       lbImg: document.getElementById('xqvn-lb-img'),
       fileSprite: document.getElementById('xqvn-file-sprite'),
+      fileSpriteAny: document.getElementById('xqvn-file-sprite-any'),
       fileBg: document.getElementById('xqvn-file-bg')
     };
 
@@ -1586,9 +1588,15 @@ body.xqvn-open #s-chat > #listen-pop {
     });
     var add = document.createElement('div');
     add.className = 'xqvn-thumb xqvn-thumb-add';
-    add.innerHTML = ICO.plus + '<span>添加立绘</span>';
+    add.innerHTML = ICO.plus + '<span>相册图片</span>';
     add.addEventListener('click', function () { ui.fileSprite.click(); });
     ui.spriteGallery.appendChild(add);
+
+    var addVid = document.createElement('div');
+    addVid.className = 'xqvn-thumb xqvn-thumb-add';
+    addVid.innerHTML = ICO.plus + '<span>动图/视频</span>';
+    addVid.addEventListener('click', function () { ui.fileSpriteAny.click(); });
+    ui.spriteGallery.appendChild(addVid);
 
     // 更新当前选中立绘的名称与场景绑定下拉框
     var sp = currentSprite();
@@ -2352,10 +2360,11 @@ body.xqvn-open #s-chat > #listen-pop {
     });
     ui.mistR.addEventListener('change', function () { saveCharVn(state.cid, state.assets); });
 
-    ui.fileSprite.addEventListener('change', async function (e) {
+    async function handleSpriteUpload(e) {
       var f = e.target.files && e.target.files[0];
       e.target.value = '';
       if (!f || !state.cid) return;
+      notify('正在导入立绘…');
       try {
         var url = await readImageFile(f, false);
         var idx = state.assets.sprites.length + 1;
@@ -2367,7 +2376,7 @@ body.xqvn-open #s-chat > #listen-pop {
           offsetX: 0,
           offsetY: 20,
           fadeBottom: 0,
-        bottomMist: 0,
+          bottomMist: 0,
           bindBgId: '',
           hotspots: presetHotspots('half')
         });
@@ -2377,9 +2386,11 @@ body.xqvn-open #s-chat > #listen-pop {
         renderSpriteGallery();
         notify('已添加新立绘，可改名方便 AI 切换');
       } catch (_) {
-        notify('立绘上传失败');
+        notify('立绘导入失败，文件可能过大或格式不受支持');
       }
-    });
+    }
+    ui.fileSprite.addEventListener('change', handleSpriteUpload);
+    ui.fileSpriteAny.addEventListener('change', handleSpriteUpload);
 
     // 多场景背景抽屉
     ui.btnBg.addEventListener('click', function () {
@@ -2556,6 +2567,7 @@ body.xqvn-open #s-chat > #listen-pop {
       var c = getCurChar();
       if (!activeNow) {
         if (state.active) setVnMode(false, false);
+        state.cid = null;
         return;
       }
       if (c && c.id !== state.cid) {
