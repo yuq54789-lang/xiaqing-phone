@@ -1,7 +1,7 @@
 // 小手机 Service Worker：网络优先，离线时才用缓存（更新文件后下次打开就是新版）。
 // 另外负责：点系统通知 → 切到（或重新打开）对应角色的聊天页。
-const CACHE = 'myphone-v20';
-const FILES = ['./', './index.html', './style.css', './app.js', './privacy.js', './vn-mode.js'];
+const CACHE = 'myphone-v22';
+const FILES = ['./', './index.html', './style.css', './app.js', './privacy.js', './vn-mode.js?v=1.3'];
 self.addEventListener('install', e => {
   self.skipWaiting();
   e.waitUntil(caches.open(CACHE).then(c => Promise.all(FILES.map(f => c.add(f).catch(() => {})))));
@@ -14,7 +14,7 @@ self.addEventListener('fetch', e => {
   if (r.method !== 'GET') return;
   if (new URL(r.url).origin !== location.origin) return; // 模型接口、外链图片不拦截
   e.respondWith(
-    fetch(r).then(res => {
+    fetch(r, { cache: 'no-cache' }).then(res => {
       if (res.ok) { const cp = res.clone(); caches.open(CACHE).then(c => c.put(r, cp)); }
       return res;
     }).catch(() => caches.match(r))
