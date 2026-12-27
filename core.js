@@ -90,6 +90,18 @@ function countMessagesAfter(cid, ts) {
 /* ---------- 设置 ---------- */
 /* 系统提示词里的「回复要求」：内置在代码里，不在界面上显示 */
 var TTS_TAGS = ['笑', '轻笑', '咯咯笑', '叹气', '惊呼', '吸气', '呼气', '喘息', '耳语', '唱歌', '哼歌', '结巴', '停顿', '哭声', '抽泣', '呜咽', '呻吟', '清嗓', '咳嗽', '吸鼻子', '咂嘴', '啧嘴', '打哈欠', '打喷嚏', '打嗝', '吞咽', '闷哼', '冷笑', '哼鼻子'];
+/* ElevenLabs (eleven_v3) 语气词规则：方括号标签直接写在要念的话里，模型不念出来而是按语气演绎 */
+var TTS_EL_VOICE_RULES = '# 发语音（ElevenLabs eleven_v3）\n'
+  + '想发语音消息时，把那一条单独写成一行：[语音：说的话]（不需要写竖线和语气指令，直接用方括号语气词控制情绪和语气）。\n'
+  + '说的话会自动显示成文字（方括号里的语气词会自动隐藏，不会显示在屏幕上），不用再重复。偶尔用，适合轻声说话、撒娇、叹气、情绪起伏的时候；想说的话较长时，像微信发语音一样拆成几条简短的语音分开发（每条十几到三十字左右，不要把一大段全塞进一条长语音里），每次回复最多 5 条。\n'
+  + '语气词用法：用方括号包着标签塞在要念的话里，一句最多放一两个，不要每句都带，带多了假。可用标签：\n'
+  + '- 情绪：[sad] [angry] [happy] [happily] [cheerfully] [excited] [curious] [nervous] [sarcastic] [mischievously] [annoyed] [surprised] [thoughtful] [appalled] [warmly] [calmly] [sympathetic] [apologetic] [sorrowful] [frustrated]\n'
+  + '- 说话方式：[whispers] [whisper] [softly] [shouts] [rushed] [drawn out] [pause] [short pause] [long pause] [firmly]\n'
+  + '- 真人反应：[laughs] [laughs harder] [starts laughing] [chuckles] [giggles] [wheezing] [sighs] [exhales] [exhales sharply] [inhales deeply] [gasps] [crying] [sobbing] [sniffs] [clears throat] [snorts] [gulps] [swallows] [happy gasp] [frustrated sigh]\n'
+  + '- 特殊：[sings] [woo]\n'
+  + '- 亲密/亲吻声效（按情境自然选用，不要堆砌）：Muah、[啄吻]、[啧]、[吮吻]、[舔舐]、[舔吮]、[闷哼]、[黏液声响]、[气喘]、[kiss]、[kissing sounds]、[moans softly]、[breathless]\n'
+  + '也可用省略号“…”制造停顿。\n'
+  + '示例：[语音：[whispers] 过来，今天也辛苦了。[chuckles]]';
 /* 语音条里显示的文字：去掉所有半角/全角方括号及里面的声音标签（传给 TTS 的仍保留标签） */
 function stripVoiceTags(t) { return String(t || '').replace(/[\[［][^\]］]+[\]］]/g, '').replace(/\s{2,}/g, ' ').trim(); }
 var OUTPUT_RULES = '像真人在手机上聊天一样回复：口语化、简短自然。\n把回复拆成多条短消息，每条消息单独一行（最多 60 条）。\n想引用用户最近说过的话，写 [引用：原话片段]你的回复。\n【输出格式】直接输出纯文本聊天内容：不要 JSON，不要 Markdown 代码围栏。特殊内容一律用标签，标签不属于聊天正文：\n- 表情包：单独一行 [表情包：名称]\n- 语音（仅在后文允许发语音时）：单独一行 [语音：语气指令｜说的话]（语气指令可选，详见后文「发语音」）\n- 状态（可选，放在回复最末尾另起一行）：<状态>类型｜短描述</状态>，类型只能是 在线、忙碌、离开、睡觉 之一，短描述不超过 16 字，例如 <状态>在线｜在想你</状态>\n- 心声、朋友圈、拍一拍、转账、一起听歌的标签，按后文对应章节的说明写（没有对应章节就不要写）。\n不要在开头写角色名字，不要写旁白、括号动作或解释，除非角色设定要求这样。每次开口根据当前话题和心情自然起头，不要重复近期开头词。始终保持角色设定，不要承认自己是 AI。不输出思考过程或英文说明。';
@@ -415,7 +427,10 @@ function buildSystemSections(ctx) {
   if (ctx.watchText) push('用户的手机动态', PW_RULES + ctx.watchText);
   if (ctx.momentsText) push('朋友圈', ctx.momentsText + '\n\n# 朋友圈互动规则\n' + MOMENT_RULES);
   if (ctx.changes) push('消息的变动', '# 消息的变动\n用户有时会撤回、删除或编辑消息。方括号里的「[用户撤回了一条消息。撤回前的内容：…]」「[用户删除了…]」和消息后面的「（…原文是…）」就是你看到的变动，你确实知道原来写了什么。像真人一样自然地反应（好奇、调侃、装作没看见都行，看角色性格），不要机械复述这些提示，也不要每次都点破。');
-  if (c.aiVoice && !c.offlineMode) push('发语音', '# 发语音\n想发语音消息时，把那一条单独写成一行：[语音：语气指令｜说的话]（不指定语气时也可直接写 [语音：说的话]）。\n「语气指令」用来控制这条语音的音量、语速和情绪强度（不会被念出来，也不会显示在文字里），必须控制在一句话内，只写怎么说（例如：语速放慢，轻声撒娇 / 生气，声音大一点），不要写音色要求。\n竖线后面是语音里说的原话（口语、带语气词），会自动显示成文字，不用再重复。偶尔用，适合轻声说话、撒娇、叹气、情绪起伏的时候；想说的话较长时，像微信发语音一样拆成几条简短的语音分开发（每条十几到三十字左右，不要把一大段全塞进一条长语音里），每次回复最多 5 条。\n语音原话里要自然穿插声音表情标签，必须从下面的词表里原样选用，严禁自造：' + TTS_TAGS.map(function (x) { return '[' + x + ']'; }).join('、') + '。\n示例：[语音：语速放慢，轻声带着点委屈｜[轻笑]你怎么才回我呀，[叹气]我等了好久。]');
+  if (c.aiVoice && !c.offlineMode) {
+    if (ttsCfg().format === 'elevenlabs') push('发语音', TTS_EL_VOICE_RULES);
+    else push('发语音', '# 发语音\n想发语音消息时，把那一条单独写成一行：[语音：语气指令｜说的话]（不指定语气时也可直接写 [语音：说的话]）。\n「语气指令」用来控制这条语音的音量、语速和情绪强度（不会被念出来，也不会显示在文字里），必须控制在一句话内，只写怎么说（例如：语速放慢，轻声撒娇 / 生气，声音大一点），不要写音色要求。\n竖线后面是语音里说的原话（口语、带语气词），会自动显示成文字，不用再重复。偶尔用，适合轻声说话、撒娇、叹气、情绪起伏的时候；想说的话较长时，像微信发语音一样拆成几条简短的语音分开发（每条十几到三十字左右，不要把一大段全塞进一条长语音里），每次回复最多 5 条。\n语音原话里要自然穿插声音表情标签，必须从下面的词表里原样选用，严禁自造：' + TTS_TAGS.map(function (x) { return '[' + x + ']'; }).join('、') + '。\n示例：[语音：语速放慢，轻声带着点委屈｜[轻笑]你怎么才回我呀，[叹气]我等了好久。]');
+  }
   if (ctx.dictate) push('听写', '# 听写（必须）\n用户发来的 ' + ctx.dictate + ' 条语音还没有文字。请在回复的最最开头，按语音出现的顺序，为每条语音各自写一对独立的 <听写>…</听写> 标签（一共必须有 ' + ctx.dictate + ' 对标签，每条语音独占一对，严禁把多条语音合并写进同一个 <听写> 标签里；逐字写，不翻译、不润色；完全听不清就写 听不清）。\n示例（2 条语音时）：\n<听写>第一条语音原话</听写>\n<听写>第二条语音原话</听写>\n写完全部 ' + ctx.dictate + ' 对标签后再正常回复；标签里的字不要在正文里重复，标签本身用户看不到。');
   if (ctx.voice === 'audio') push('语音消息', '# 语音消息\n用户的语音会直接以音频发给你（标着「[用户发来一条语音…]」的那条）：请真的去听——语气、情绪、语速、停顿、背景声音，再自然地回应。不要念出「语气」「音频」这类词，也不要复述括号里的提示。历史里更早的语音只剩文字。听不清就坦白说没听清。');
   else if (ctx.voice) push('语音消息', '# 语音消息\n用户发来的「[语音 N秒，语气：…] 文字」是语音消息：方括号里是时长和语气提示（根据音量、语速、停顿粗略估计的，仅供参考），后面才是说的内容。请结合语气和内容自然回应，不要把方括号里的提示原样复述。如果写着「没有转成文字」，就说你没听清，让对方再说一遍或打字。');
@@ -2939,30 +2954,54 @@ $('b-plus').onclick = function () {
 };
 $('plusmenu').addEventListener('click', function (e) { if (e.target === this) closePlus(); });
 
-/* ---------- 外部 TTS（OpenAI 兼容 /v1/audio/speech）：配置只读 localStorage，代码里不写任何默认地址或密钥 ---------- */
+/* ---------- 外部 TTS（支持 OpenAI 兼容 /v1/audio/speech 与 ElevenLabs /v1/text-to-speech/{voice_id}）：配置只读 localStorage，代码里不写任何默认密钥或音色 ---------- */
 function ttsCfg() {
   var o = {}; try { o = JSON.parse(localStorage.getItem('mp_tts') || '{}') || {}; } catch (e) {}
-  return { url: String(o.url || '').trim(), key: String(o.key || '').trim(), voice: String(o.voice || '').trim(), model: String(o.model || '').trim() || 'tts-1' };
+  var fmt = o.format === 'elevenlabs' ? 'elevenlabs' : 'openai';
+  var defModel = fmt === 'elevenlabs' ? 'eleven_v3' : 'tts-1';
+  return { format: fmt, url: String(o.url || '').trim(), key: String(o.key || '').trim(), voice: String(o.voice || '').trim(), model: String(o.model || '').trim() || defModel };
 }
 function ttsSave(o) { try { localStorage.setItem('mp_tts', JSON.stringify(o)); } catch (e) { toast('保存失败：浏览器不让写本地存储'); } }
-function ttsEndpoint(u) {
+function ttsEndpoint(u, format, voice) {
   var b = String(u || '').trim().replace(/\/+$/, '');
+  if (format === 'elevenlabs') {
+    if (!b) b = 'https://api.elevenlabs.io';
+    var vid = encodeURIComponent(String(voice || '').trim());
+    if (/\/v1\/text-to-speech\/[^/?#]+/.test(b)) return b;
+    if (/\/v1\/text-to-speech$/.test(b)) return b + '/' + vid;
+    b = b.replace(/\/text-to-speech$/, '').replace(/\/v1$/, '');
+    return b + '/v1/text-to-speech/' + vid;
+  }
   if (!b) return '';
   if (/\/v1\/audio\/speech$/.test(b)) return b;
   b = b.replace(/\/audio\/speech$/, '').replace(/\/v1$/, '');
   return b + '/v1/audio/speech';
 }
 var ttsMem = {}, ttsAudio = null, ttsBtn = null, ttsBub = null, ttsBusy = {};
-function ttsKey(text, c, instructions) { var ins = String(instructions || '').trim(); var s = c.model + '|' + c.voice + (ins ? '|' + ins : '') + '|' + text, x = 5381; for (var i = 0; i < s.length; i++) x = ((x * 33) ^ s.charCodeAt(i)) >>> 0; return 'https://tts.cache.local/' + x.toString(36) + '-' + s.length; }
+function ttsKey(text, c, instructions) {
+  var fmt = c.format || 'openai';
+  var ins = fmt === 'elevenlabs' ? '' : String(instructions || '').trim();
+  var s = fmt + '|' + c.model + '|' + c.voice + (ins ? '|' + ins : '') + '|' + text, x = 5381;
+  for (var i = 0; i < s.length; i++) x = ((x * 33) ^ s.charCodeAt(i)) >>> 0;
+  return 'https://tts.cache.local/' + x.toString(36) + '-' + s.length;
+}
 async function ttsBlob(text, c, instructions) {
-  var ins = String(instructions || '').trim();
+  var fmt = c.format || 'openai';
+  var ins = fmt === 'elevenlabs' ? '' : String(instructions || '').trim();
   var k = ttsKey(text, c, ins);
   if (ttsMem[k]) return ttsMem[k];
   var cache = null; try { cache = window.caches ? await caches.open('mp-tts-v1') : null; } catch (e) {}
   if (cache) { try { var hit = await cache.match(k); if (hit) { var hb = await hit.blob(); ttsMem[k] = hb; return hb; } } catch (e) {} }
-  var payload = { model: c.model, input: text, voice: c.voice };
-  if (ins) payload.instructions = ins;
-  var res = await fetch(ttsEndpoint(c.url), { method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + c.key }, body: JSON.stringify(payload) });
+  var url = ttsEndpoint(c.url, fmt, c.voice), headers, payload;
+  if (fmt === 'elevenlabs') {
+    headers = { 'Content-Type': 'application/json', 'xi-api-key': c.key, 'Accept': 'audio/mpeg' };
+    payload = { text: text, model_id: c.model };
+  } else {
+    headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + c.key };
+    payload = { model: c.model, input: text, voice: c.voice };
+    if (ins) payload.instructions = ins;
+  }
+  var res = await fetch(url, { method: 'POST', headers: headers, body: JSON.stringify(payload) });
   if (!res.ok) { var raw = ''; try { raw = await res.text(); } catch (e) {} var er = new Error('语音合成失败 ' + res.status + (raw ? '：' + raw.slice(0, 200) : '')); throw er; }
   var blob = await res.blob();
   if (!blob.size || /json|text/.test(blob.type || '')) { throw new Error('接口没有返回音频' + (blob.size ? '：' + (await blob.text()).slice(0, 200) : '')); }
@@ -2982,7 +3021,12 @@ async function speakVoice(btn, text, bub, instructions) {
     if (!ttsAudio.ended) { ttsAudio.play(); btn.textContent = '‖'; if (bub) bub.classList.add('playing'); return; }
   }
   var c = ttsCfg();
-  if (!c.url || !c.key || !c.voice) { iosAlert('还没配置语音', '请到「设置 → 语音合成（TTS）」填好接口地址、密钥和音色 ID 并保存。'); return; }
+  if ((c.format !== 'elevenlabs' && !c.url) || !c.key || !c.voice) {
+    iosAlert('还没配置语音', c.format === 'elevenlabs'
+      ? '请到「设置 → 语音合成（TTS）」填好 ElevenLabs 密钥和音色 ID。'
+      : '请到「设置 → 语音合成（TTS）」填好接口地址、密钥和音色 ID 并保存。');
+    return;
+  }
   if (ttsBusy[btn.dataset.k || '']) return;
   ttsStop();
   var kk = ttsKey(text, c, instructions); btn.dataset.k = kk; ttsBusy[kk] = true;

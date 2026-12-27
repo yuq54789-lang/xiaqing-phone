@@ -1026,10 +1026,13 @@ function ttsPresetGroup() {
   sel.onchange = function () {
     var p = list.find(function (x) { return x.id === sel.value; });
     pr.active = p ? p.id : null; ttsPresetsSave(pr);
-    if (p) ttsSave({ url: p.url || '', key: p.key || '', voice: p.voice || '', model: p.model || 'tts-1' });
+    if (p) {
+      var pf = p.format === 'elevenlabs' ? 'elevenlabs' : 'openai';
+      ttsSave({ format: pf, url: p.url || '', key: p.key || '', voice: p.voice || '', model: p.model || (pf === 'elevenlabs' ? 'eleven_v3' : 'tts-1') });
+    }
     buildSettings(); toast(p ? '已切换到「' + p.name + '」' : '已取消预设');
   };
-  function snapshot() { var c = ttsCfg(); return { url: c.url, key: c.key, voice: c.voice, model: c.model }; }
+  function snapshot() { var c = ttsCfg(); return { format: c.format, url: c.url, key: c.key, voice: c.voice, model: c.model }; }
   var row = h('div', { class: 'btn-row', style: 'margin:8px 0 14px' },
     h('button', { class: 'btn', text: '另存为新预设', onclick: function () {
       nameSheet('预设名称', '', async function (name) {
@@ -1049,7 +1052,7 @@ function ttsPresetGroup() {
       }, true);
     } }) : null);
   return [h('div', { class: 'group-title', text: 'TTS 预设（一键切换）' }), h('div', { class: 'group' }, field('当前 TTS 预设', sel,
-    '预设包含：接口地址、密钥、音色 ID、模型名称。TTS 的设置不走右上角「保存」：切换、另存、更新都是立刻生效。修改下面的内容后，要点「更新」才会存进预设。')), row];
+    '预设包含：接口格式、接口地址、密钥、音色 ID、模型名称。TTS 的设置不走右上角「保存」：切换、另存、更新都是立刻生效。修改下面的内容后，要点「更新」才会存进预设。')), row];
 }
 /* ---- STT 预设：语音转文字配置与预设（改完即生效，不走右上角「保存」） ---- */
 function sttPresets() {
@@ -1174,19 +1177,38 @@ function buildSettingsBase() {
   body.appendChild(h('div', { class: 'group-title', text: '语音' }));
   body.appendChild(h('div', { class: 'group' },
     field('发语音给 AI 的方式', vsSel, '直接发音频：AI 自己听语气并顺带写出文字，不多发请求；换用 Claude / DeepSeek 等听不了音频的模型时，选「STT 转文字」并在上方配置好 STT 接口。')));
-  var tc = ttsCfg();
+  var tc = ttsCfg(), isEL = tc.format === 'elevenlabs';
   function ttsF(key, label, ph, type, hint) {
     var i = h('input', { type: type || 'text', placeholder: ph, value: key === 'model' ? tc.model : tc[key], autocomplete: 'off' });
     i.addEventListener('change', function () { tc[key] = i.value.trim(); ttsSave(tc); });
     return field(label, i, hint);
   }
+  var ttsFmtSel = h('select', {},
+    h('option', { value: 'openai', text: 'OpenAI 兼容格式（/v1/audio/speech）' }),
+    h('option', { value: 'elevenlabs', text: 'ElevenLabs（/v1/text-to-speech）' }));
+  ttsFmtSel.value = tc.format;
+  ttsFmtSel.addEventListener('change', function () {
+    var nextFmt = ttsFmtSel.value === 'elevenlabs' ? 'elevenlabs' : 'openai';
+    if (nextFmt === 'elevenlabs' && (!tc.model || tc.model === 'tts-1')) tc.model = 'eleven_v3';
+    else if (nextFmt === 'openai' && (!tc.model || tc.model === 'eleven_v3')) tc.model = 'tts-1';
+    tc.format = nextFmt;
+    ttsSave(tc);
+    buildSettings();
+  });
   ttsPresetGroup().forEach(function (n) { body.appendChild(n); });
-  body.appendChild(h('div', { class: 'group-title', text: '语音合成（TTS，兼容 OpenAI 格式；AI 发语音条时用）' }));
+  body.appendChild(h('div', { class: 'group-title', text: '语音合成（TTS，支持 OpenAI / ElevenLabs；AI 发语音条时用）' }));
   body.appendChild(h('div', { class: 'group' },
-    ttsF('url', 'TTS 接口地址', 'https://你的接口域名', 'text', '末尾没写 /v1/audio/speech 会自动补上。只存在这台设备的浏览器里'),
-    ttsF('key', 'TTS 密钥（API Key）', 'sk-…', 'password'),
-    ttsF('voice', '音色 ID（Voice ID）', '填服务商给的音色 ID', 'text'),
-    ttsF('model', '模型名称', 'tts-1', 'text', '留空则用 tts-1。输入框改完点别处就自动保存，不用点右上角「保存」')));
+    field('接口格式', ttsFmtSel, isEL
+      ? 'ElevenLabs 模式：密钥自动放 xi-api-key，音色 ID 自动拼进网址，AI 发语音规则会自动切换为 eleven_v3 语气词。'
+      : 'OpenAI 兼容模式：密钥放 Authorization，兼容各类 OpenAI 格式 TTS 接口。'),
+    ttsF('url', isEL ? 'TTS 接口地址（选填）' : 'TTS 接口地址',
+      isEL ? 'https://api.elevenlabs.io' : 'https://你的接口域名', 'text',
+      isEL ? '留空默认官方 https://api.elevenlabs.io；国内用中转反代时填中转域名，会自动补 /v1/text-to-speech/{音色ID}' : '末尾没写 /v1/audio/speech 会自动补上。只存在这台设备的浏览器里'),
+    ttsF('key', 'TTS 密钥（API Key）', isEL ? 'sk_…（ElevenLabs API Key）' : 'sk-…', 'password',
+      isEL ? '自动放进 xi-api-key 请求头，只存在这台设备的浏览器里' : ''),
+    ttsF('voice', '音色 ID（Voice ID）', isEL ? '填 ElevenLabs 音色 ID' : '填服务商给的音色 ID', 'text'),
+    ttsF('model', '模型名称', isEL ? 'eleven_v3' : 'tts-1', 'text',
+      isEL ? '留空默认 eleven_v3（带方括号语气词必须用 eleven_v3，旧模型会直接念出来）。改完点别处自动保存' : '留空则用 tts-1。输入框改完点别处就自动保存，不用点右上角「保存」')));
   var sc = sttCfg();
   function sttF(key, label, ph, type, hint) {
     var i = h('input', { type: type || 'text', placeholder: ph, value: key === 'model' ? sc.model : sc[key], autocomplete: 'off' });
