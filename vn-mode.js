@@ -1850,10 +1850,17 @@
       var sys = String(prompt.system || '') + buildCallSystemAddon();
       var msgs = Array.isArray(prompt.messages) ? prompt.messages.slice() : [];
 
-      // 追加本次通话内已经发生的轮次（不写进全局历史，只供本次通话连贯记忆）
+      // 追加本次通话内已经发生的轮次（不写进全局历史，只供本次通话连贯记忆；相邻同角色纯文本自动合并，避免模型复读）
       var priorTurns = state.sessionTurns.slice(0, Math.max(0, state.sessionTurns.length - pendingSnapshot.length));
       priorTurns.slice(-16).forEach(function (t) {
-        msgs.push({ role: t.role, content: t.rawText || t.text });
+        var txt = cleanDisplayText(t.text || t.rawText || '');
+        if (!txt) return;
+        var prev = msgs.length ? msgs[msgs.length - 1] : null;
+        if (prev && prev.role === t.role && typeof prev.content === 'string') {
+          prev.content += '\n' + txt;
+        } else {
+          msgs.push({ role: t.role, content: txt });
+        }
       });
 
       // 加入当前待回复的用户发言（支持文本或音频）
@@ -2019,8 +2026,8 @@
         state.idleSec = 0;
         state.idleNudgeCount += 1;
         var nudgeHint = state.idleNudgeCount === 1
-          ? ('（电话那头已经安静了约 ' + idleLimit + ' 秒，对方一直没说话。请自然地主动找话题开口，比如随口问问对方在干嘛、聊聊你手头正在做的事，或者轻声逗逗对方）')
-          : '（电话那头又安静了一会儿，对方还是没出声，可能在忙或者走神了。你可以轻声关心一句或随口念叨两句陪着对方）';
+          ? ('（电话里安静了约 ' + idleLimit + ' 秒，对方还没接话。请顺着你们刚才通话和聊天记录里的上下文自然往下接——可以接着刚才的话题补充新想法、吐槽，或者结合当下状态自然起一个贴合你们的新话头。严禁重复你上一句已经说过的意思或句式，也不要生硬套用“在干嘛呢”这类模板问候。）')
+          : '（又安静了一会儿，对方还是没出声。请换个轻松自然的反应，结合刚才聊过的细节随口接一句或轻声陪着对方；严禁重复前两次说过的话或绕回同一个问题。）';
         triggerAiReply(nudgeHint, true);
       }
     }, 1000);
