@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.6';
+  var VERSION = '5.0';
   var DB_NAME = 'xiaqing-vn-assets';
   var DB_STORE = 'char_vn';
   var DB_VER = 1;
@@ -52,7 +52,7 @@
 
   /* -------------------- 全局偏好与状态 -------------------- */
   function loadPrefs() {
-    var def = { autoTts: true, inputMode: 'voice', idleSpeakSec: 60 };
+    var def = { autoTts: true, inputMode: 'voice' };
     try {
       var raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
       return Object.assign(def, raw || {});
@@ -156,6 +156,10 @@
     playToken: 0,
     curAudio: null,
     curAudioUrl: '',
+    curAudioDone: null,
+    audioEl: null,
+    busyIsAutoNudge: false,
+    llmReqSeq: 0,
     ttsWarned: false,
 
     // 录音状态
@@ -415,7 +419,7 @@
   function stripCallTags(text) {
     return stripMetaXmlTags(text)
       .replace(/[\[［]\s*(?:立绘|表情|场景|背景|语气)\s*[:：]\s*[^\]］]+[\]］]/g, '')
-      .replace(/[\[［]\s*(?:发起(?:视频|语音)通话|通话回复|(?:切[到换]|转为|打开)视频(?:通话)?|(?:切[到换]|转为|切回)语音(?:通话)?|挂断(?:电话|通话)?|结束通话)\s*[\]］]/g, '')
+      .replace(/[\[［]\s*(?:发起(?:视频|语音)通话|通话回复|拒绝(?:通话|电话|来电|接听)?|拒接(?:通话|电话|来电)?|(?:切[到换]|转为|打开)视频(?:通话)?|(?:切[到换]|转为|切回)语音(?:通话)?|挂断(?:电话|通话|来电)?|结束通话)\s*[\]］]/g, '')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
   }
@@ -610,6 +614,10 @@
     if (/[\[［]\s*发起视频通话\s*[\]］]/.test(s)) return 'video';
     if (/[\[［]\s*发起语音通话\s*[\]］]/.test(s)) return 'voice';
     return null;
+  }
+
+  function detectRejectTag(text) {
+    return /[\[［]\s*(?:拒绝(?:通话|电话|来电|接听)?|拒接(?:通话|电话|来电)?|挂断来电)\s*[\]］]/.test(String(text || ''));
   }
 
   function smartClip(text, maxLen) {
@@ -850,7 +858,7 @@
       '#xqcall-pip.pip-video .pip-ico{display:none;}',
       '#xqcall-pip.pip-video .pip-stage{position:absolute;inset:0;overflow:hidden;background:radial-gradient(circle at 50% 30%,#273247,#10141c);}',
       '#xqcall-pip.pip-video .pip-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:brightness(.82);}',
-      '#xqcall-pip.pip-video .pip-sp{position:absolute;left:50%;bottom:0;transform:translateX(-50%);max-height:94%;max-width:100%;object-fit:contain;}',
+      '#xqcall-pip.pip-video .pip-sp{position:absolute;left:50%;bottom:0;max-height:88%;max-width:96%;object-fit:contain;transform-origin:bottom center;}',
       '#xqcall-pip.pip-video .pip-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.05) 50%,rgba(0,0,0,.72) 100%);pointer-events:none;}',
       '#xqcall-pip.pip-video .pip-time{position:relative;z-index:2;font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;color:#fff;margin-bottom:7px;text-shadow:0 1px 4px rgba(0,0,0,.85);}',
       '#xqcall-pip.pip-video .pip-dot{position:absolute;top:7px;right:7px;z-index:3;width:7px;height:7px;border-radius:50%;background:#07c160;box-shadow:0 0 0 2px rgba(7,193,96,.35);opacity:.85;}',
@@ -1037,7 +1045,19 @@
       state.lyricUserScrolled = gap > 26;
     }, { passive: true });
 
+    var lyricTouchY = 0;
+    var lyricSwiped = false;
+    ui.lyricsBox.addEventListener('touchstart', function (ev) {
+      lyricSwiped = false;
+      lyricTouchY = (ev.touches && ev.touches[0]) ? ev.touches[0].clientY : 0;
+    }, { passive: true });
+    ui.lyricsBox.addEventListener('touchmove', function (ev) {
+      var y = (ev.touches && ev.touches[0]) ? ev.touches[0].clientY : lyricTouchY;
+      if (Math.abs(y - lyricTouchY) > 10) lyricSwiped = true;
+    }, { passive: true });
+
     ui.lyricList.addEventListener('click', function (ev) {
+      if (lyricSwiped) { lyricSwiped = false; return; }
       var item = ev.target && ev.target.closest ? ev.target.closest('.xqcall-lyric-item') : null;
       if (!item) return;
       var raw = item.getAttribute('data-raw-tts') || '';
@@ -1257,21 +1277,10 @@
         ].join('');
       }
 
-      var idleOpts = [[0, '关闭'], [30, '30秒'], [45, '45秒'], [60, '1分钟'], [120, '2分钟']];
-      var curIdle = Number(state.prefs.idleSpeakSec) || 0;
-      var idleBtnsHtml = idleOpts.map(function (pair) {
-        var active = curIdle === pair[0];
-        return '<button type="button" class="xqcall-idle-opt" data-sec="' + pair[0] + '" style="border:0;padding:4px 9px;border-radius:999px;font-size:12px;cursor:pointer;background:' + (active ? '#07c160' : '#fff') + ';color:' + (active ? '#fff' : '#555') + ';font-weight:' + (active ? '600' : '400') + ';">' + pair[1] + '</button>';
-      }).join('');
-
       openSheet([
         '<div class="xqcall-sheet-hd">',
-        '  <div class="xqcall-sheet-title">通话设置与立绘场景</div>',
+        '  <div class="xqcall-sheet-title">管理立绘与场景</div>',
         '  <button type="button" class="xqcall-sheet-close" id="xqcall-sh-x">' + ICO.close + '</button>',
-        '</div>',
-        '<div style="background:#f5f6f8;border-radius:12px;padding:9px 11px;margin-bottom:10px;">',
-        '  <div style="font-size:12px;color:#555;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;"><span>冷场自动开口（仅通话中生效）</span><span style="color:#999;font-size:11px;">连续最多 2 次</span></div>',
-        '  <div style="display:flex;gap:6px;flex-wrap:wrap;">' + idleBtnsHtml + '</div>',
         '</div>',
         '<div class="xqcall-tabs">',
         '  <button type="button" class="xqcall-tab' + (curTab === 'sprites' ? ' on' : '') + '" id="xqcall-tab-sp">立绘 (' + assets.sprites.length + ')</button>',
@@ -1286,17 +1295,6 @@
       ].join(''));
 
       document.getElementById('xqcall-sh-x').onclick = closeSheet;
-      ui.sheet.querySelectorAll('.xqcall-idle-opt').forEach(function (btn) {
-        btn.onclick = function () {
-          var sec = Number(btn.getAttribute('data-sec')) || 0;
-          state.prefs.idleSpeakSec = sec;
-          state.idleSec = 0;
-          state.idleNudgeCount = 0;
-          savePrefs(state.prefs);
-          notify(sec ? ('已开启：安静 ' + sec + ' 秒后对方主动开口') : '已关闭冷场主动开口');
-          render();
-        };
-      });
       document.getElementById('xqcall-tab-sp').onclick = function () { curTab = 'sprites'; render(); };
       document.getElementById('xqcall-tab-bg').onclick = function () { curTab = 'bgs'; render(); };
 
@@ -1530,6 +1528,16 @@
         el.setAttribute('data-sp-id', sp.id);
         ui.pipSpWrap.appendChild(el);
       }
+      var pEl = ui.pipSpWrap.firstElementChild;
+      if (pEl) {
+        // 等比继承全屏立绘的放大倍数与偏移，收成小窗时不再突然缩成一小团
+        var pipScale = Number(sp.scale) || 1.02;
+        var rx = 96 / Math.max(280, window.innerWidth || 390);
+        var ry = 142 / Math.max(480, window.innerHeight || 844);
+        var px = Math.round((Number(sp.offsetX) || 0) * rx);
+        var py = Math.round((Number(sp.offsetY) || 20) * ry);
+        pEl.style.transform = 'translate(calc(-50% + ' + px + 'px),' + py + 'px) scale(' + pipScale + ')';
+      }
     } else {
       ui.pipSpWrap.innerHTML = '';
     }
@@ -1734,11 +1742,33 @@
     }
   }
 
+  function getReusableAudio() {
+    if (!state.audioEl) {
+      var a = new Audio();
+      a.preload = 'auto';
+      try { a.playsInline = true; } catch (_) {}
+      state.audioEl = a;
+    }
+    return state.audioEl;
+  }
+
   function stopCallTts() {
     state.playToken++;
     if (state.curAudio) {
-      try { state.curAudio.pause(); } catch (_) {}
+      try {
+        state.curAudio.onended = null;
+        state.curAudio.onerror = null;
+        state.curAudio.ontimeupdate = null;
+        state.curAudio.pause();
+        state.curAudio.removeAttribute('src');
+        state.curAudio.load();
+      } catch (_) {}
       state.curAudio = null;
+    }
+    if (typeof state.curAudioDone === 'function') {
+      var fn = state.curAudioDone;
+      state.curAudioDone = null;
+      try { fn(); } catch (_) {}
     }
     if (state.curAudioUrl) {
       try { URL.revokeObjectURL(state.curAudioUrl); } catch (_) {}
@@ -1752,7 +1782,15 @@
     return new Promise(function (resolve) {
       if (token !== state.playToken) { resolve(); return; }
       var url = URL.createObjectURL(blob);
-      var audio = new Audio(url);
+      var audio = getReusableAudio();
+      // 先清空旧事件和旧 URL，避免切句或浮窗焦点切换时残留旧音频重播
+      audio.onended = null;
+      audio.onerror = null;
+      audio.ontimeupdate = null;
+      try { audio.pause(); } catch (_) {}
+      if (state.curAudioUrl && state.curAudioUrl !== url) {
+        try { URL.revokeObjectURL(state.curAudioUrl); } catch (_) {}
+      }
       state.curAudio = audio;
       state.curAudioUrl = url;
       setSpeakingUi(true);
@@ -1774,14 +1812,19 @@
         if (finished) return;
         finished = true;
         if (timer) { clearInterval(timer); timer = null; }
-        audio.ontimeupdate = null;
-        if (state.curAudio === audio) state.curAudio = null;
+        if (state.curAudioDone === done) state.curAudioDone = null;
+        if (state.curAudio === audio) {
+          audio.ontimeupdate = null;
+          audio.onended = null;
+          audio.onerror = null;
+        }
         if (state.curAudioUrl === url) {
           try { URL.revokeObjectURL(url); } catch (_) {}
           state.curAudioUrl = '';
         }
         resolve();
       };
+      state.curAudioDone = done;
       audio.ontimeupdate = emit;
       if (typeof onProgress === 'function') {
         timer = setInterval(emit, 120);
@@ -1791,6 +1834,8 @@
         done();
       };
       audio.onerror = done;
+      audio.src = url;
+      try { audio.currentTime = 0; } catch (_) {}
       var p = audio.play();
       if (p && typeof p.catch === 'function') p.catch(done);
     });
@@ -1806,7 +1851,9 @@
       return;
     }
     stopCallTts();
+    state.idleSec = 0;
     var token = state.playToken;
+    state.playingTts = true;
     try {
       var cfg = window.ttsCfg();
       var prep = prepareTtsCall(rawText, cfg);
@@ -1817,7 +1864,10 @@
     } catch (e) {
       notify('语音播报失败：' + (e && e.message ? e.message.slice(0, 40) : '请检查语音设置'));
     } finally {
-      if (token === state.playToken) setSpeakingUi(false);
+      if (token === state.playToken) {
+        state.playingTts = false;
+        setSpeakingUi(false);
+      }
     }
   }
 
@@ -2058,8 +2108,20 @@
     return lines.join('\n');
   }
 
-  async function triggerAiReply(autoHint, isAutoNudge) {
-    if (state.busyLLM || state.phase !== 'connected') return;
+  async function triggerAiReply(autoHint, isAutoNudge, opts) {
+    var isOutgoingRing = !!(opts && opts.isOutgoingRing);
+    if (isOutgoingRing ? state.phase !== 'outgoing' : state.phase !== 'connected') return;
+    if (state.busyLLM) {
+      // 用户主动点击回复时，若当前只是后台冷场主动搭话在请求，立即让路打断它，绝不卡住用户
+      if (!isAutoNudge && state.busyIsAutoNudge) {
+        if (state.abortCtrl) { try { state.abortCtrl.abort(); } catch (_) {} state.abortCtrl = null; }
+        stopCallTts();
+        state.busyLLM = false;
+        state.busyIsAutoNudge = false;
+      } else {
+        return;
+      }
+    }
     state.idleSec = 0;
     if (!isAutoNudge) state.idleNudgeCount = 0;
     var char = state.charObj || window.cur;
@@ -2071,7 +2133,9 @@
     // 把文本框里还没点的文字也一并收进来
     if (ui.textIn && ui.textIn.value.trim()) commitTypedInput();
 
+    var reqId = ++state.llmReqSeq;
     state.busyLLM = true;
+    state.busyIsAutoNudge = !!isAutoNudge;
     updateInputModeUi();
     stopCallTts();
 
@@ -2121,6 +2185,10 @@
       } else {
         msgs.push({ role: 'user', content: '（电话那头安静了几秒，等你开口继续说）' });
       }
+      // 本轮通话没有新语音时，剥离从聊天页继承来的「# 听写（必须）」指令，防止模型把聊天页旧语音听写重新吐进通话字幕
+      if (!audioItems.length) {
+        sys = sys.replace(/\n*#\s*听写（必须）[\s\S]*?(?=\n#\s|\n【当前状态|$)/g, '');
+      }
 
       var ctrl = new AbortController();
       state.abortCtrl = ctrl;
@@ -2143,18 +2211,64 @@
       } finally {
         state.inCallRequest = false;
       }
-      state.abortCtrl = null;
+      if (reqId === state.llmReqSeq) state.abortCtrl = null;
 
-      if (state.phase !== 'connected') return;
+      if (reqId !== state.llmReqSeq) return;
+      if (isOutgoingRing) {
+        if (state.phase !== 'outgoing') return;
+        reply = typeof window.cleanModelText === 'function' ? window.cleanModelText(reply) : String(reply || '');
+        if (detectRejectTag(reply)) {
+          var rejCid = state.cid;
+          var rejMode = state.mode;
+          stopRingtone();
+          playHangupBeep();
+          resetToIdle();
+          notify('对方已拒绝');
+          await saveCallRecordMessage(rejCid, {
+            mode: rejMode,
+            dir: 'out',
+            status: 'rejected',
+            durationSec: 0,
+            summary: '对方已拒绝',
+            log: []
+          });
+          // 如果拒接时 AI 顺带留了一句文字理由（如“在开会呢等会儿回你”），自动发一条普通文字气泡到聊天框
+          var reasonTxt = cleanDisplayText(reply).replace(/^\s+|\s+$/g, '');
+          if (reasonTxt && typeof window.dbPut === 'function') {
+            var rm = {
+              id: typeof window.uid === 'function' ? window.uid('m') : ('m_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+              characterId: rejCid,
+              role: 'assistant',
+              type: 'text',
+              content: reasonTxt,
+              ts: Date.now() + 10
+            };
+            try {
+              await window.dbPut('messages', rm);
+              if (window.cur && window.cur.id === rejCid) {
+                var rBox = document.getElementById('msgs');
+                if (rBox && typeof window.msgNode === 'function') {
+                  var rNode = window.msgNode(rm);
+                  if (rNode) { rBox.appendChild(rNode); rBox.scrollTop = rBox.scrollHeight; }
+                }
+              }
+            } catch (_) {}
+          }
+          return;
+        }
+        // AI 愿意接听：停响铃、进入接通状态并立刻播报开场白
+        stopRingtone();
+        state.phase = 'connected';
+        startTimer();
+        renderStageVisuals();
+      } else {
+        if (state.phase !== 'connected') return;
+      }
       reply = typeof window.cleanModelText === 'function' ? window.cleanModelText(reply) : String(reply || '');
 
-      // 剥离 <听写> 并把听写文字回填到对应用户语音轮次（不念出、不显示在 AI 字幕里）
+      // 剥离全部 <听写> 标签：仅回填给本轮通话里的用户语音，绝不把多余的聊天页听写拼回 AI 字幕或语音里
       if (audioItems.length || /<听写>/.test(reply)) {
         var dict = extractCallDictation(reply);
-        if (dict.texts.length > audioItems.length) {
-          var extraD = dict.texts.splice(audioItems.length).filter(Boolean);
-          dict.reply = extraD.join('\n') + (dict.reply ? '\n' + dict.reply : '');
-        }
         audioItems.forEach(function (item, idx) {
           var txt = dict.texts[idx];
           if (txt && item.turnRef) {
@@ -2211,6 +2325,13 @@
       });
       saveActiveCallDraft();
 
+      // 模型文本已生成完毕，立刻解除请求锁，允许用户随时插话或点回复（冷场计时仍受 state.playingTts 保护不会冲突）
+      if (reqId === state.llmReqSeq) {
+        state.busyLLM = false;
+        state.busyIsAutoNudge = false;
+        updateInputModeUi();
+      }
+
       await playReplyLines(lines, char.name || '对方', extractToneInstruction(reply));
 
       if (callCtrl.hangup && state.phase === 'connected') {
@@ -2222,11 +2343,18 @@
       }
     } catch (e) {
       if (e && e.name === 'AbortError') return;
+      if (isOutgoingRing && state.phase === 'outgoing') {
+        stopRingtone();
+        resetToIdle();
+      }
       notify('回复失败：' + (e && e.message ? e.message.slice(0, 48) : '请检查网络或模型设置'));
     } finally {
-      state.busyLLM = false;
-      state.abortCtrl = null;
-      updateInputModeUi();
+      if (reqId === state.llmReqSeq) {
+        state.busyLLM = false;
+        state.busyIsAutoNudge = false;
+        state.abortCtrl = null;
+        updateInputModeUi();
+      }
     }
   }
 
@@ -2247,25 +2375,6 @@
       ui.topTimer.textContent = t;
       ui.pipTime.textContent = t;
       if (state.durationSec > 0 && state.durationSec % 10 === 0) saveActiveCallDraft();
-
-      // 仅通话期间生效：长时间安静时 AI 主动找话题（最多连续提醒 2 次防挂机刷额度）
-      var idleLimit = Number(state.prefs.idleSpeakSec) || 0;
-      if (idleLimit <= 0 || state.idleNudgeCount >= 2 || document.hidden) return;
-      if (state.busyLLM || state.playingTts || state.recording) {
-        state.idleSec = 0;
-        return;
-      }
-      if (state.pendingUser.length > 0 || (ui.textIn && ui.textIn.value.trim())) return;
-
-      state.idleSec += 1;
-      if (state.idleSec >= idleLimit) {
-        state.idleSec = 0;
-        state.idleNudgeCount += 1;
-        var nudgeHint = state.idleNudgeCount === 1
-          ? ('（电话里安静了约 ' + idleLimit + ' 秒，对方还没接话。请顺着你们刚才通话和聊天记录里的上下文自然往下接——可以接着刚才的话题补充新想法、吐槽，或者结合当下状态自然起一个贴合你们的新话头。严禁重复你上一句已经说过的意思或句式，也不要生硬套用“在干嘛呢”这类模板问候。）')
-          : '（又安静了一会儿，对方还是没出声。请换个轻松自然的反应，结合刚才聊过的细节随口接一句或轻声陪着对方；严禁重复前两次说过的话或绕回同一个问题。）';
-        triggerAiReply(nudgeHint, true);
-      }
     }, 1000);
   }
 
@@ -2302,15 +2411,18 @@
     updateHeaderBtnState();
     startRingtone('outgoing');
 
-    // 模拟 1.3 秒响铃后接通，并让 AI 自然说一句开场白
+    // 保持响铃并由 AI 结合人设/情绪/当下状态决定接听或拒接（0 额外请求）
     setTimeout(function () {
       if (state.phase !== 'outgoing') return;
-      stopRingtone();
-      state.phase = 'connected';
-      startTimer();
-      renderStageVisuals();
-      triggerAiReply('（我刚给你拨通了' + (state.mode === 'video' ? '视频' : '语音') + '电话，你刚接起电话，自然地打个招呼吧）');
-    }, 1300);
+      var callType = state.mode === 'video' ? '视频' : '语音';
+      triggerAiReply(
+        '（我刚给你拨通了' + callType + '电话，电话正在响铃。请完全结合你的人设、刚才聊天的情绪和当下状态决定要不要接：'
+        + '如果你现在不想接、在生气、正在忙或不方便接听，请在回复最开头写 [拒绝通话] 挂断电话（后面可以顺便附一句发到文字聊天框的简短理由，也可以只写 [拒绝通话] 不留文字）；'
+        + '如果你愿意接听，就直接自然地接起电话开口打招呼，不要写 [拒绝通话]。）',
+        false,
+        { isOutgoingRing: true }
+      );
+    }, 600);
   }
 
   async function startIncomingCall(mode, charObj, openingText) {
@@ -2514,6 +2626,8 @@
     var contentLine;
     if (rec.status === 'ended') {
       contentLine = '[' + modeTxt + ' ' + fmtTimer(rec.durationSec) + '] 概要：' + (rec.summary || '简短通话');
+    } else if (rec.status === 'rejected') {
+      contentLine = '[对方已拒绝' + modeTxt + ']';
     } else if (rec.status === 'declined') {
       contentLine = '[已拒绝' + modeTxt + ']';
     } else {
@@ -2601,6 +2715,7 @@
       var modeTxt = rec.mode === 'video' ? '视频通话' : '语音通话';
       var label;
       if (rec.status === 'ended') label = '通话时长 ' + fmtTimer(rec.durationSec);
+      else if (rec.status === 'rejected') label = '对方已拒绝';
       else if (rec.status === 'declined') label = '已拒绝' + modeTxt;
       else label = '已取消' + modeTxt;
 
@@ -2706,6 +2821,8 @@
 
           // 情况 A：连麦中，AI 在聊天页选择了 [通话回复] → 直接转到电话语音念白与字幕，不在聊天框刷屏
           if (state.phase === 'connected' && /[\[［]\s*通话回复\s*[\]］]/.test(rawText)) {
+            state.idleSec = 0;
+            state.idleNudgeCount = 0;
             var spokenRaw = rawText.replace(/[\[［]\s*通话回复\s*[\]］]/g, '').trim();
             // 隐藏该文字气泡并把数据库里对应消息标为 hidden，避免重复刷屏
             node.style.display = 'none';
