@@ -20,11 +20,12 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.5';
+  var VERSION = '4.6';
   var DB_NAME = 'xiaqing-vn-assets';
   var DB_STORE = 'char_vn';
   var DB_VER = 1;
   var PREFS_KEY = 'xqvn_global_prefs_v3';
+  var ACTIVE_CALL_DRAFT_KEY = 'xqcall_active_draft_v1';
   var STYLE_ID = 'xqvn-style';
   var OVERLAY_ID = 'xqvn-overlay';
   var TOGGLE_ID = 'xqvn-toggle-btn';
@@ -1943,6 +1944,7 @@
     state.idleNudgeCount = 0;
     state.pendingUser.push({ text: txt, ts: Date.now() });
     state.sessionTurns.push({ role: 'user', text: txt, rawText: txt, ts: Date.now() });
+    saveActiveCallDraft();
     pushLyric(txt, '我', '', true);
     updateInputModeUi();
   }
@@ -2006,6 +2008,7 @@
         if (text) {
           state.pendingUser.push({ text: text, ts: Date.now() });
           state.sessionTurns.push({ role: 'user', text: text, rawText: text, ts: Date.now() });
+          saveActiveCallDraft();
           pushLyric(text, '我', '', true);
           updateInputModeUi();
           return;
@@ -2024,6 +2027,7 @@
     var turnObj = { role: 'user', text: label, rawText: label, ts: Date.now() };
     state.pendingUser.push({ text: label, wavB64: wavB64, ts: Date.now(), turnRef: turnObj });
     state.sessionTurns.push(turnObj);
+    saveActiveCallDraft();
     pushLyric(label, '我', '', true);
     updateInputModeUi();
   }
@@ -2205,6 +2209,7 @@
         rawText: joinedRaw,
         ts: Date.now()
       });
+      saveActiveCallDraft();
 
       await playReplyLines(lines, char.name || '对方', extractToneInstruction(reply));
 
@@ -2234,12 +2239,14 @@
     state.idleNudgeCount = 0;
     ui.topTimer.textContent = '00:00';
     ui.pipTime.textContent = '00:00';
+    saveActiveCallDraft();
     state.timerId = setInterval(function () {
       if (state.phase !== 'connected') return;
       state.durationSec = Math.floor((Date.now() - state.connectedAt) / 1000);
       var t = fmtTimer(state.durationSec);
       ui.topTimer.textContent = t;
       ui.pipTime.textContent = t;
+      if (state.durationSec > 0 && state.durationSec % 10 === 0) saveActiveCallDraft();
 
       // 仅通话期间生效：长时间安静时 AI 主动找话题（最多连续提醒 2 次防挂机刷额度）
       var idleLimit = Number(state.prefs.idleSpeakSec) || 0;
@@ -2414,6 +2421,7 @@
   }
 
   function resetToIdle() {
+    clearActiveCallDraft();
     state.phase = 'idle';
     state.minimized = false;
     state.busyLLM = false;
@@ -2443,6 +2451,62 @@
     renderStageVisuals();
   }
 
+  /* -------------------- 意外退出自动存档与重进自动挂断补存 -------------------- */
+  function saveActiveCallDraft() {
+    if (state.phase !== 'connected' || !state.cid) return;
+    try {
+      var dur = Math.max(1, state.durationSec || (state.connectedAt ? Math.round((Date.now() - state.connectedAt) / 1000) : 1));
+      var payload = {
+        cid: state.cid,
+        mode: state.mode || 'voice',
+        dir: state.dir || 'out',
+        durationSec: dur,
+        updatedAt: Date.now(),
+        turns: (state.sessionTurns || []).slice(-120).map(function (t) {
+          return { role: t.role, text: t.text || '', rawText: t.rawText || t.text || '', ts: t.ts || Date.now() };
+        })
+      };
+      localStorage.setItem(ACTIVE_CALL_DRAFT_KEY, JSON.stringify(payload));
+    } catch (_) {}
+  }
+
+  function clearActiveCallDraft() {
+    try { localStorage.removeItem(ACTIVE_CALL_DRAFT_KEY); } catch (_) {}
+  }
+
+  var _draftRecoveryStarted = false;
+  function recoverInterruptedCall(attempt) {
+    if (_draftRecoveryStarted && !attempt) return;
+    var raw = '';
+    try { raw = localStorage.getItem(ACTIVE_CALL_DRAFT_KEY) || ''; } catch (_) { return; }
+    if (!raw) return;
+    if (typeof window.dbPut !== 'function') {
+      if ((attempt || 0) < 20) {
+        _draftRecoveryStarted = true;
+        setTimeout(function () { recoverInterruptedCall((attempt || 0) + 1); }, 350);
+      }
+      return;
+    }
+    _draftRecoveryStarted = true;
+    clearActiveCallDraft();
+    var draft = null;
+    try { draft = JSON.parse(raw); } catch (_) { return; }
+    if (!draft || !draft.cid) return;
+    var turns = Array.isArray(draft.turns) ? draft.turns : [];
+    var localSum = buildLocalSummary(turns);
+    saveCallRecordMessage(draft.cid, {
+      mode: draft.mode || 'voice',
+      dir: draft.dir || 'out',
+      status: 'ended',
+      durationSec: Math.max(1, Number(draft.durationSec) || 1),
+      summary: localSum,
+      log: turns,
+      ts: draft.updatedAt || Date.now()
+    }).then(function (saved) {
+      if (saved) notify('已自动保存上次意外中断的通话记录');
+    });
+  }
+
   /* -------------------- 写入单条干净通话记录（不撑爆上下文） -------------------- */
   async function saveCallRecordMessage(cid, rec) {
     if (!cid || typeof window.dbPut !== 'function') return null;
@@ -2462,7 +2526,7 @@
       role: rec.dir === 'in' ? 'assistant' : 'user',
       type: 'text',
       content: contentLine,
-      ts: Date.now(),
+      ts: rec.ts || Date.now(),
       meta: {
         callRecord: {
           mode: rec.mode,
@@ -2673,6 +2737,7 @@
                   rawText: joinedRaw,
                   ts: Date.now()
                 });
+                saveActiveCallDraft();
                 playReplyLines(lines, (state.charObj && state.charObj.name) || '对方', extractToneInstruction(spokenRaw)).then(function () {
                   if (chatCtrl.hangup && state.phase === 'connected') {
                     setTimeout(function () {
@@ -2778,8 +2843,14 @@
     }
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
-  else boot();
+  window.addEventListener('pagehide', saveActiveCallDraft);
+  window.addEventListener('beforeunload', saveActiveCallDraft);
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden') saveActiveCallDraft();
+  });
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { boot(); recoverInterruptedCall(0); });
+  else { boot(); recoverInterruptedCall(0); }
   setTimeout(boot, 600);
   setTimeout(boot, 1800);
 
