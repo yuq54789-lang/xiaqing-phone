@@ -1039,7 +1039,7 @@
       state.prefs.autoTts = !state.prefs.autoTts;
       savePrefs(state.prefs);
       updateTtsButton();
-      if (!state.prefs.autoTts) stopCallTts();
+      if (!state.prefs.autoTts) muteCurrentAudioOnly();
       notify(state.prefs.autoTts ? '已开启自动语音念白' : '已静音（仅显示字幕，省额度）');
     };
 
@@ -1737,26 +1737,30 @@
     }
   }
 
-  function getReusableAudio() {
-    if (!state.audioEl) {
-      var a = new Audio();
-      a.preload = 'auto';
-      try { a.playsInline = true; } catch (_) {}
-      state.audioEl = a;
+  function getCallAudioCtx() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!state.audioCtx || state.audioCtx.state === 'closed') {
+      try { state.audioCtx = new AC(); } catch (_) { return null; }
     }
-    return state.audioEl;
+    return state.audioCtx;
   }
 
-  function stopCallTts() {
-    state.playToken++;
+  function stopActiveAudioPlayback() {
+    if (state.curSource) {
+      try {
+        state.curSource.onended = null;
+        state.curSource.stop(0);
+        state.curSource.disconnect();
+      } catch (_) {}
+      state.curSource = null;
+    }
     if (state.curAudio) {
       try {
         state.curAudio.onended = null;
         state.curAudio.onerror = null;
         state.curAudio.ontimeupdate = null;
         state.curAudio.pause();
-        state.curAudio.removeAttribute('src');
-        state.curAudio.load();
       } catch (_) {}
       state.curAudio = null;
     }
@@ -1769,23 +1773,95 @@
       try { URL.revokeObjectURL(state.curAudioUrl); } catch (_) {}
       state.curAudioUrl = '';
     }
+  }
+
+  function muteCurrentAudioOnly() {
+    stopActiveAudioPlayback();
+    setSpeakingUi(false);
+  }
+
+  function stopCallTts() {
+    state.playToken++;
+    stopActiveAudioPlayback();
     state.playingTts = false;
     setSpeakingUi(false);
   }
 
-  function playBlobAudio(blob, token, onProgress) {
-    return new Promise(function (resolve) {
+  async function playBlobAudio(blob, token, onProgress) {
+    if (token !== state.playToken) return;
+    stopActiveAudioPlayback();
+
+    // 优先使用 Web Audio 内存全解码播放（彻底消除安卓 <audio> 复用 + VBR MP3 解码造成的句中微卡顿）
+    var ctx = getCallAudioCtx();
+    if (ctx && blob && typeof blob.arrayBuffer === 'function') {
+      try {
+        if (ctx.state === 'suspended') {
+          try { await ctx.resume(); } catch (_) {}
+        }
+        var ab = await blob.arrayBuffer();
+        if (token !== state.playToken) return;
+        var audioBuf = await new Promise(function (res, rej) {
+          var ret = ctx.decodeAudioData(ab.slice(0), res, rej);
+          if (ret && typeof ret.then === 'function') ret.then(res, rej);
+        });
+        if (token !== state.playToken) return;
+        if (audioBuf && audioBuf.duration > 0) {
+          return await new Promise(function (resolve) {
+            if (token !== state.playToken) { resolve(); return; }
+            var src = ctx.createBufferSource();
+            src.buffer = audioBuf;
+            src.connect(ctx.destination);
+            state.curSource = src;
+            setSpeakingUi(true);
+
+            var dur = audioBuf.duration;
+            var startAt = ctx.currentTime;
+            var timer = null;
+            var finished = false;
+            var done = function () {
+              if (finished) return;
+              finished = true;
+              if (timer) { clearInterval(timer); timer = null; }
+              if (state.curAudioDone === done) state.curAudioDone = null;
+              if (state.curSource === src) {
+                try { src.onended = null; src.disconnect(); } catch (_) {}
+                state.curSource = null;
+              }
+              resolve();
+            };
+            state.curAudioDone = done;
+            if (typeof onProgress === 'function') {
+              timer = setInterval(function () {
+                if (finished || token !== state.playToken) return;
+                var cur = Math.max(0, ctx.currentTime - startAt);
+                onProgress(Math.min(1, cur / dur), cur, dur);
+              }, 120);
+            }
+            src.onended = function () {
+              if (!finished && typeof onProgress === 'function' && token === state.playToken) {
+                onProgress(1, dur, dur);
+              }
+              done();
+            };
+            try {
+              src.start(0);
+            } catch (_) {
+              done();
+            }
+          });
+        }
+      } catch (_) {
+        // Web Audio 解码失败时自动回退到干净的新建 <audio> 播放
+      }
+    }
+
+    if (token !== state.playToken) return;
+    return await new Promise(function (resolve) {
       if (token !== state.playToken) { resolve(); return; }
       var url = URL.createObjectURL(blob);
-      var audio = getReusableAudio();
-      // 先清空旧事件和旧 URL，避免切句或浮窗焦点切换时残留旧音频重播
-      audio.onended = null;
-      audio.onerror = null;
-      audio.ontimeupdate = null;
-      try { audio.pause(); } catch (_) {}
-      if (state.curAudioUrl && state.curAudioUrl !== url) {
-        try { URL.revokeObjectURL(state.curAudioUrl); } catch (_) {}
-      }
+      var audio = new Audio(url);
+      audio.preload = 'auto';
+      try { audio.playsInline = true; } catch (_) {}
       state.curAudio = audio;
       state.curAudioUrl = url;
       setSpeakingUi(true);
@@ -1812,6 +1888,7 @@
           audio.ontimeupdate = null;
           audio.onended = null;
           audio.onerror = null;
+          state.curAudio = null;
         }
         if (state.curAudioUrl === url) {
           try { URL.revokeObjectURL(url); } catch (_) {}
@@ -1829,8 +1906,6 @@
         done();
       };
       audio.onerror = done;
-      audio.src = url;
-      try { audio.currentTime = 0; } catch (_) {}
       var p = audio.play();
       if (p && typeof p.catch === 'function') p.catch(done);
     });
@@ -1899,43 +1974,66 @@
     state.lyricUserScrolled = false;
     var token = state.playToken;
     state.playingTts = true;
-    var canSpeak = state.prefs.autoTts && ttsReadyNow();
     if (state.prefs.autoTts && !ttsReadyNow() && !state.ttsWarned) {
       state.ttsWarned = true;
       notify('未配置语音合成，当前以字幕模式通话');
     }
 
-    if (!canSpeak) {
-      await rollLyricsSilently(lines, charName, token);
-      if (token === state.playToken) { state.playingTts = false; setSpeakingUi(false); }
-      return;
-    }
-
-    var cfg = window.ttsCfg();
-    // 按 ~22 字左右分批合成语音（贴合按秒计费接口，首句出声极快且避免单次超长失败；极短句自动合并防太碎）
+    var cfg = ttsReadyNow() ? window.ttsCfg() : null;
+    // 按 ~22 字左右分批合成语音（单并发温和预拉 + 失败自动重试一次，防 OpenAI 格式接口并发限流）
     var batches = buildTtsBatches(lines, 22);
     var prefetched = {};
     var fetchBatch = function (bIdx) {
       if (bIdx >= batches.length || prefetched[bIdx]) return;
+      if (!state.prefs.autoTts || !ttsReadyNow()) return;
+      var curCfg = cfg || window.ttsCfg();
       var joined = batches[bIdx].join(' ');
-      var prep = prepareTtsCall(joined, cfg, defaultIns);
+      var prep = prepareTtsCall(joined, curCfg, defaultIns);
       if (!prep.text) { prefetched[bIdx] = Promise.resolve(null); return; }
-      prefetched[bIdx] = window.ttsBlob(prep.text, cfg, prep.instructions || undefined).catch(function () { return null; });
+      prefetched[bIdx] = (async function () {
+        for (var attempt = 0; attempt < 2; attempt++) {
+          if (token !== state.playToken || state.phase !== 'connected' || !state.prefs.autoTts) return null;
+          try {
+            var resBlob = await window.ttsBlob(prep.text, curCfg, prep.instructions || undefined);
+            if (resBlob) return resBlob;
+          } catch (_) {}
+          if (attempt === 0) await waitMs(750);
+        }
+        return null;
+      })();
     };
 
     for (var b = 0; b < batches.length; b++) {
       if (token !== state.playToken || state.phase !== 'connected') break;
       var subLines = batches[b];
+      var canSpeakNow = state.prefs.autoTts && ttsReadyNow();
+
+      // 静音或未配置语音时，平滑按字幕节奏滚动；一旦中途取消静音，下一批立刻恢复自动合成语音
+      if (!canSpeakNow) {
+        await rollLyricsSilently(subLines, charName, token);
+        continue;
+      }
+
+      if (!cfg) cfg = window.ttsCfg();
       // 等待音频返回前先只展示第一句短歌词，绝不把整大段糊在屏幕上
       pushLyric(subLines[0], charName, subLines[0], false);
       fetchBatch(b);
-      fetchBatch(b + 1);
-      fetchBatch(b + 2);
       var blob = await prefetched[b];
       if (token !== state.playToken || state.phase !== 'connected') break;
 
+      // 如果等待期间用户点了静音，直接把当前批剩余字幕平滑走完，不打断整轮队列
+      if (!state.prefs.autoTts) {
+        if (subLines.length > 1) {
+          await waitMs(Math.min(2200, Math.max(900, visibleLen(subLines[0]) * 110)));
+          await rollLyricsSilently(subLines.slice(1), charName, token);
+        } else {
+          await waitMs(Math.min(2200, Math.max(900, visibleLen(subLines[0]) * 110)));
+        }
+        continue;
+      }
+
       if (!blob) {
-        // 语音合成失败时，剩余句子平滑字幕滚动
+        // 重试后仍失败时，剩余句子平滑字幕滚动
         if (subLines.length > 1) {
           await waitMs(Math.min(3400, Math.max(1400, visibleLen(subLines[0]) * 135)));
           await rollLyricsSilently(subLines.slice(1), charName, token);
@@ -1943,6 +2041,11 @@
           await waitMs(Math.min(3400, Math.max(1400, visibleLen(subLines[0]) * 135)));
         }
         continue;
+      }
+
+      // 当前句已经拿到音频准备播放，此时再温和预拉下一句（始终保持最多 1 条在途请求，彻底防并发限流）
+      if (b + 1 < batches.length && state.prefs.autoTts) {
+        fetchBatch(b + 1);
       }
 
       if (subLines.length <= 1) {
@@ -1971,6 +2074,10 @@
             pushLyric(subLines[shownIdx], charName, subLines[shownIdx], false);
           }
         });
+        // 如果播放中途点了静音，把当前批还没显示出来的剩余歌词补展示完
+        if (token === state.playToken && state.phase === 'connected' && !state.prefs.autoTts && shownIdx + 1 < subLines.length) {
+          await rollLyricsSilently(subLines.slice(shownIdx + 1), charName, token);
+        }
       }
     }
     if (token === state.playToken) { state.playingTts = false; setSpeakingUi(false); }
