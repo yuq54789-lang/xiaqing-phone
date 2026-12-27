@@ -2079,6 +2079,10 @@
           await rollLyricsSilently(subLines.slice(shownIdx + 1), charName, token);
         }
       }
+      // 句间留 ~320ms 自然换气停顿，避免 Web Audio 0 延迟抢接下一句听起来像没说完就接上
+      if (token === state.playToken && state.phase === 'connected' && state.prefs.autoTts && b + 1 < batches.length) {
+        await waitMs(320);
+      }
     }
     if (token === state.playToken) { state.playingTts = false; setSpeakingUi(false); }
   }
