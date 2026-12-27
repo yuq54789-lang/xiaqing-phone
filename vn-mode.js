@@ -20,7 +20,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '4.0';
+  var VERSION = '4.5';
   var DB_NAME = 'xiaqing-vn-assets';
   var DB_STORE = 'char_vn';
   var DB_VER = 1;
@@ -442,33 +442,142 @@
     return t.replace(/\s{2,}/g, ' ').trim();
   }
 
+  function visibleLen(s) {
+    return cleanDisplayText(s).length;
+  }
+
+  function splitBySpacesPreservingTags(text) {
+    // 保护方括号语气标签（如 [sighs] [soft laugh] [叹气]），避免标签内部空格被误切
+    var tags = [];
+    var safe = String(text || '').replace(/[\[［][^\]］]+[\]］]/g, function (m) {
+      tags.push(m);
+      return '__XQTAG' + (tags.length - 1) + '__';
+    });
+    var tokens = safe.split(/\s+/).filter(Boolean).map(function (tok) {
+      return tok.replace(/__XQTAG(\d+)__/g, function (_, idx) { return tags[Number(idx)] || ''; });
+    });
+    // 把只含标签的 token 粘到相邻短语上，避免出现纯标签空行
+    var merged = [];
+    for (var i = 0; i < tokens.length; i++) {
+      var cur = tokens[i];
+      if (!visibleLen(cur)) {
+        if (i + 1 < tokens.length) {
+          tokens[i + 1] = cur + ' ' + tokens[i + 1];
+        } else if (merged.length) {
+          merged[merged.length - 1] += ' ' + cur;
+        }
+      } else {
+        merged.push(cur);
+      }
+    }
+    return merged;
+  }
+
+  function hardSliceLyric(text, maxVis) {
+    // 极端兜底：既没换行、没标点、也没空格的超长段，按可见字数硬切
+    var out = [];
+    var buf = '';
+    var vis = 0;
+    var i = 0;
+    while (i < text.length) {
+      if (text[i] === '[' || text[i] === '［') {
+        var end = text.indexOf(text[i] === '[' ? ']' : '］', i + 1);
+        if (end > i) {
+          buf += text.slice(i, end + 1);
+          i = end + 1;
+          continue;
+        }
+      }
+      buf += text[i];
+      vis++;
+      i++;
+      if (vis >= maxVis) {
+        out.push(buf.trim());
+        buf = '';
+        vis = 0;
+      }
+    }
+    if (buf.trim()) {
+      if (!visibleLen(buf) && out.length) out[out.length - 1] += buf;
+      else out.push(buf.trim());
+    }
+    return out;
+  }
+
+  function packUnitsIntoLyrics(units, joiner, softMax, hardMax) {
+    var out = [];
+    var buf = '';
+    units.forEach(function (u) {
+      u = String(u || '').trim();
+      if (!u) return;
+      var uVis = visibleLen(u);
+      if (uVis > hardMax) {
+        if (buf.trim()) { out.push(buf.trim()); buf = ''; }
+        hardSliceLyric(u, softMax).forEach(function (piece) { out.push(piece); });
+        return;
+      }
+      if (!buf) {
+        buf = u;
+        return;
+      }
+      var candidate = buf + joiner + u;
+      if (visibleLen(candidate) <= softMax) {
+        buf = candidate;
+      } else {
+        out.push(buf.trim());
+        buf = u;
+      }
+    });
+    if (buf.trim()) out.push(buf.trim());
+    return out;
+  }
+
   function splitSentences(raw) {
     var cleaned = stripCallTags(raw);
     if (!cleaned) return [];
+    var SOFT_MAX = 20; // 每条歌词字幕控制在 20 字左右（1~2 行），绝不挡头像
+    var HARD_MAX = 26;
     var parts = cleaned
       .split(/\n+/)
       .map(function (s) { return s.trim(); })
       .filter(Boolean);
     var out = [];
     parts.forEach(function (line) {
-      // 如果单行特别长，按中文句末标点再轻切，让歌词滚动更自然
-      if (line.length > 48) {
-        var chunks = line.match(/[^。！？!?…]+[。！？!?…]*/g) || [line];
-        var buf = '';
-        chunks.forEach(function (c) {
-          if ((buf + c).length > 42 && buf) {
-            out.push(buf.trim());
-            buf = c;
-          } else {
-            buf += c;
-          }
-        });
-        if (buf.trim()) out.push(buf.trim());
-      } else {
+      if (visibleLen(line) <= HARD_MAX) {
         out.push(line);
+        return;
       }
+      // 1) 先按句末标点切
+      var sentChunks = line.match(/[^。！？!?…]+[。！？!?…]*/g) || [line];
+      var refined = [];
+      sentChunks.forEach(function (seg) {
+        seg = seg.trim();
+        if (!seg) return;
+        if (visibleLen(seg) <= HARD_MAX) {
+          refined.push(seg);
+          return;
+        }
+        // 2) 再按逗号/分号切
+        var commaChunks = seg.match(/[^，,；;]+[，,；;]*/g) || [seg];
+        if (commaChunks.length > 1) {
+          packUnitsIntoLyrics(commaChunks, '', SOFT_MAX, HARD_MAX).forEach(function (x) {
+            if (visibleLen(x) <= HARD_MAX) refined.push(x);
+            else packUnitsIntoLyrics(splitBySpacesPreservingTags(x), ' ', SOFT_MAX, HARD_MAX).forEach(function (y) { refined.push(y); });
+          });
+          return;
+        }
+        // 3) 支持无标点纯空格断句（如“算得真精啊 吴旦 原来不是嫌我话多 ...”）
+        var spaceTokens = splitBySpacesPreservingTags(seg);
+        if (spaceTokens.length > 1) {
+          packUnitsIntoLyrics(spaceTokens, ' ', SOFT_MAX, HARD_MAX).forEach(function (y) { refined.push(y); });
+        } else {
+          hardSliceLyric(seg, SOFT_MAX).forEach(function (y) { refined.push(y); });
+        }
+      });
+      // 如果多个极短句末分片合并后仍不超过 SOFT_MAX，轻度合一下避免太碎
+      packUnitsIntoLyrics(refined, ' ', SOFT_MAX, HARD_MAX).forEach(function (x) { out.push(x); });
     });
-    return out.filter(function (s) { return cleanDisplayText(s).length > 0; });
+    return out.filter(function (s) { return visibleLen(s) > 0; });
   }
 
   function parseAssetDirectives(raw) {
@@ -671,7 +780,7 @@
       '@keyframes xqcallBreathe{0%,100%{margin-bottom:0px;}50%{margin-bottom:4px;}}',
 
       /* 语音通话中心头像 + 声波脉冲 */
-      '.xqcall-voice-center{position:absolute;inset:0;z-index:3;display:none;flex-direction:column;align-items:center;justify-content:center;padding-bottom:15vh;pointer-events:none;}',
+      '.xqcall-voice-center{position:absolute;inset:0;z-index:3;display:none;flex-direction:column;align-items:center;justify-content:center;padding-bottom:24vh;pointer-events:none;}',
       '.xqcall-voice-center.show{display:flex;}',
       '.xqcall-avatar-ring{position:relative;width:124px;height:124px;border-radius:50%;display:flex;align-items:center;justify-content:center;}',
       '.xqcall-avatar-ring::before,.xqcall-avatar-ring::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:1.5px solid rgba(255,255,255,.28);opacity:0;pointer-events:none;}',
@@ -691,13 +800,16 @@
       '.xqcall-top-name{font-size:15.5px;font-weight:600;text-shadow:0 1px 8px rgba(0,0,0,.6);}',
       '.xqcall-top-timer{font-size:12.5px;font-variant-numeric:tabular-nums;color:rgba(255,255,255,.82);text-shadow:0 1px 6px rgba(0,0,0,.6);}',
 
-      /* 无框歌词滚动字幕区（绝对无背景方框） */
-      '.xqcall-lyrics{position:relative;z-index:9;margin-top:auto;padding:0 24px 18px;display:flex;flex-direction:column;align-items:center;text-align:center;min-height:84px;justify-content:flex-end;pointer-events:none;}',
-      '.xqcall-lyric-prev{font-size:13.5px;line-height:1.48;color:rgba(255,255,255,.46);text-shadow:0 1px 4px rgba(0,0,0,.85),0 0 12px rgba(0,0,0,.65);margin-bottom:6px;max-width:92%;transform:translateY(-2px);transition:opacity .45s ease,transform .45s ease;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}',
-      '.xqcall-lyric-curr{font-size:17px;font-weight:500;line-height:1.52;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.95),0 2px 12px rgba(0,0,0,.85),0 0 22px rgba(0,0,0,.65);max-width:94%;pointer-events:auto;cursor:pointer;animation:xqLyricIn .36s cubic-bezier(.22,1,.36,1);}',
-      '.xqcall-lyric-curr.user-line{color:#e7f9ee;}',
+      /* 无框可滑动歌词字幕区（顶部羽化渐隐、无背景方框，固定在下半区绝不遮挡头像） */
+      '.xqcall-lyrics{position:relative;z-index:9;margin-top:auto;padding:0 22px 12px;height:132px;max-height:132px;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;touch-action:pan-y;overscroll-behavior:contain;pointer-events:auto;scrollbar-width:none;-webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 22%,#000 100%);mask-image:linear-gradient(to bottom,transparent 0%,#000 22%,#000 100%);}',
+      '.xqcall-lyrics::-webkit-scrollbar{display:none;}',
+      '.xqcall-lyric-list{min-height:100%;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;text-align:center;gap:6px;padding-top:26px;padding-bottom:4px;box-sizing:border-box;}',
+      '.xqcall-lyric-item{font-size:13.5px;font-weight:400;line-height:1.48;color:rgba(255,255,255,.46);text-shadow:0 1px 4px rgba(0,0,0,.85),0 0 12px rgba(0,0,0,.65);max-width:94%;word-break:break-word;transition:color .3s ease,font-size .28s ease,opacity .3s ease;cursor:pointer;}',
+      '.xqcall-lyric-item.curr{font-size:16.5px;font-weight:500;line-height:1.5;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.95),0 2px 12px rgba(0,0,0,.85),0 0 22px rgba(0,0,0,.65);animation:xqLyricIn .34s cubic-bezier(.22,1,.36,1);}',
+      '.xqcall-lyric-item.user-line{color:rgba(231,249,238,.52);}',
+      '.xqcall-lyric-item.curr.user-line{color:#e7f9ee;}',
       '.xqcall-lyric-speaker{display:none !important;}',
-      '@keyframes xqLyricIn{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:translateY(0);}}',
+      '@keyframes xqLyricIn{from{opacity:0;transform:translateY(8px);}to{opacity:1;transform:translateY(0);}}',
 
       /* 底部交互区：语音说话 / 打字 + 回复按钮 + 微信式圆按钮行 */
       '.xqcall-dock{position:relative;z-index:10;padding:8px 16px calc(env(safe-area-inset-bottom,16px) + 16px);display:flex;flex-direction:column;gap:14px;}',
@@ -823,9 +935,7 @@
       '  <button type="button" class="xqcall-top-btn" id="xqcall-tts-btn" title="自动语音播报开关">' + ICO.volumeOn + '</button>',
       '</div>',
       '<div class="xqcall-lyrics" id="xqcall-lyrics">',
-      '  <div class="xqcall-lyric-prev" id="xqcall-lyric-prev"></div>',
-      '  <div class="xqcall-lyric-speaker" id="xqcall-lyric-speaker"></div>',
-      '  <div class="xqcall-lyric-curr" id="xqcall-lyric-curr"></div>',
+      '  <div class="xqcall-lyric-list" id="xqcall-lyric-list"></div>',
       '</div>',
       '<div class="xqcall-dock" id="xqcall-dock">',
       '  <div class="xqcall-input-row" id="xqcall-input-row">',
@@ -880,9 +990,8 @@
       topName: document.getElementById('xqcall-top-name'),
       topTimer: document.getElementById('xqcall-top-timer'),
       ttsBtn: document.getElementById('xqcall-tts-btn'),
-      lyricPrev: document.getElementById('xqcall-lyric-prev'),
-      lyricSpeaker: document.getElementById('xqcall-lyric-speaker'),
-      lyricCurr: document.getElementById('xqcall-lyric-curr'),
+      lyricsBox: document.getElementById('xqcall-lyrics'),
+      lyricList: document.getElementById('xqcall-lyric-list'),
       inputRow: document.getElementById('xqcall-input-row'),
       inputSw: document.getElementById('xqcall-input-sw'),
       micBtn: document.getElementById('xqcall-mic-btn'),
@@ -916,9 +1025,23 @@
       notify(state.prefs.autoTts ? '已开启自动语音念白' : '已静音（仅显示字幕，省额度）');
     };
 
-    ui.lyricCurr.onclick = function () {
-      if (state.currRawTts) playSingleTts(state.currRawTts, true);
-    };
+    state.lyricUserScrolled = false;
+    state.lyricAutoScrollUntil = 0;
+    var markUserTouch = function () { state.lyricAutoScrollUntil = 0; };
+    ui.lyricsBox.addEventListener('touchstart', markUserTouch, { passive: true });
+    ui.lyricsBox.addEventListener('wheel', markUserTouch, { passive: true });
+    ui.lyricsBox.addEventListener('scroll', function () {
+      if (Date.now() < (state.lyricAutoScrollUntil || 0)) return;
+      var gap = ui.lyricsBox.scrollHeight - ui.lyricsBox.scrollTop - ui.lyricsBox.clientHeight;
+      state.lyricUserScrolled = gap > 26;
+    }, { passive: true });
+
+    ui.lyricList.addEventListener('click', function (ev) {
+      var item = ev.target && ev.target.closest ? ev.target.closest('.xqcall-lyric-item') : null;
+      if (!item) return;
+      var raw = item.getAttribute('data-raw-tts') || '';
+      if (raw) playSingleTts(raw, true);
+    });
 
     ui.inputSw.onclick = function () {
       state.prefs.inputMode = state.prefs.inputMode === 'voice' ? 'text' : 'voice';
@@ -1546,26 +1669,40 @@
     document.getElementById('xqcall-act-assets').onclick = function () { openAssetManager('sprites'); };
   }
 
-  /* -------------------- 无框歌词滚动字幕 -------------------- */
+  /* -------------------- 无框可滑动歌词滚动字幕 -------------------- */
   function pushLyric(text, speaker, rawTts, isUser) {
     var clean = cleanDisplayText(text);
     if (!clean) return;
-    if (state.currLyric) {
-      state.prevLyric = state.currLyric;
-      ui.lyricPrev.textContent = state.prevLyric;
-      ui.lyricPrev.style.opacity = '0.44';
-    }
+    if (isUser) state.lyricUserScrolled = false;
+    if (state.currLyric) state.prevLyric = state.currLyric;
     state.currLyric = clean;
     state.currSpeaker = speaker || '';
     state.currRawTts = isUser ? '' : (rawTts || clean);
 
-    ui.lyricSpeaker.textContent = speaker || '';
-    // 重新触发上滑入场动画
-    ui.lyricCurr.style.animation = 'none';
-    ui.lyricCurr.offsetHeight;
-    ui.lyricCurr.style.animation = '';
-    ui.lyricCurr.textContent = clean;
-    ui.lyricCurr.classList.toggle('user-line', !!isUser);
+    if (!ui.lyricList || !ui.lyricsBox) return;
+    var prevCurr = ui.lyricList.querySelector('.xqcall-lyric-item.curr');
+    if (prevCurr) prevCurr.classList.remove('curr');
+
+    var row = document.createElement('div');
+    row.className = 'xqcall-lyric-item curr' + (isUser ? ' user-line' : '');
+    row.textContent = clean;
+    if (!isUser) row.setAttribute('data-raw-tts', rawTts || clean);
+    ui.lyricList.appendChild(row);
+
+    // 保留最近 120 条字幕，防止长时间通话 DOM 过多
+    while (ui.lyricList.children.length > 120) {
+      ui.lyricList.removeChild(ui.lyricList.firstChild);
+    }
+
+    // 若用户没有主动往上翻看历史字幕，则丝滑滚到最新一句（加防误判保护，避免平滑滚动动画被误当成用户上滑）
+    if (!state.lyricUserScrolled) {
+      state.lyricAutoScrollUntil = Date.now() + 650;
+      try {
+        ui.lyricsBox.scrollTo({ top: ui.lyricsBox.scrollHeight, behavior: 'smooth' });
+      } catch (_) {
+        ui.lyricsBox.scrollTop = ui.lyricsBox.scrollHeight;
+      }
+    }
   }
 
   function clearLyrics() {
@@ -1573,9 +1710,9 @@
     state.currLyric = '';
     state.currSpeaker = '';
     state.currRawTts = '';
-    ui.lyricPrev.textContent = '';
-    ui.lyricSpeaker.textContent = '';
-    ui.lyricCurr.textContent = '';
+    state.lyricUserScrolled = false;
+    if (ui.lyricList) ui.lyricList.innerHTML = '';
+    if (ui.lyricsBox) ui.lyricsBox.scrollTop = 0;
   }
 
   /* -------------------- TTS 自动顺序念白 -------------------- */
@@ -1610,7 +1747,7 @@
     setSpeakingUi(false);
   }
 
-  function playBlobAudio(blob, token) {
+  function playBlobAudio(blob, token, onProgress) {
     return new Promise(function (resolve) {
       if (token !== state.playToken) { resolve(); return; }
       var url = URL.createObjectURL(blob);
@@ -1619,7 +1756,24 @@
       state.curAudioUrl = url;
       setSpeakingUi(true);
 
+      var timer = null;
+      var emit = function () {
+        if (typeof onProgress !== 'function' || token !== state.playToken) return;
+        var dur = audio.duration;
+        var cur = audio.currentTime || 0;
+        if (dur && isFinite(dur) && dur > 0) {
+          onProgress(Math.min(1, Math.max(0, cur / dur)), cur, dur);
+        } else {
+          onProgress(-1, cur, 0);
+        }
+      };
+
+      var finished = false;
       var done = function () {
+        if (finished) return;
+        finished = true;
+        if (timer) { clearInterval(timer); timer = null; }
+        audio.ontimeupdate = null;
         if (state.curAudio === audio) state.curAudio = null;
         if (state.curAudioUrl === url) {
           try { URL.revokeObjectURL(url); } catch (_) {}
@@ -1627,7 +1781,14 @@
         }
         resolve();
       };
-      audio.onended = done;
+      audio.ontimeupdate = emit;
+      if (typeof onProgress === 'function') {
+        timer = setInterval(emit, 120);
+      }
+      audio.onended = function () {
+        if (typeof onProgress === 'function' && token === state.playToken) onProgress(1, audio.duration || 0, audio.duration || 0);
+        done();
+      };
       audio.onerror = done;
       var p = audio.play();
       if (p && typeof p.catch === 'function') p.catch(done);
@@ -1659,8 +1820,37 @@
     }
   }
 
+  function buildTtsBatches(lines, maxBatchVis) {
+    var batches = [];
+    var cur = [];
+    var curVis = 0;
+    lines.forEach(function (ln) {
+      var v = visibleLen(ln);
+      if (cur.length && curVis + v > maxBatchVis) {
+        batches.push(cur);
+        cur = [ln];
+        curVis = v;
+      } else {
+        cur.push(ln);
+        curVis += v;
+      }
+    });
+    if (cur.length) batches.push(cur);
+    return batches;
+  }
+
+  async function rollLyricsSilently(subLines, charName, token) {
+    for (var k = 0; k < subLines.length; k++) {
+      if (token !== state.playToken || state.phase !== 'connected') break;
+      var rawLine = subLines[k];
+      pushLyric(rawLine, charName, rawLine, false);
+      await waitMs(Math.min(3600, Math.max(1450, visibleLen(rawLine) * 135)));
+    }
+  }
+
   async function playReplyLines(lines, charName, defaultIns) {
     stopCallTts();
+    state.lyricUserScrolled = false;
     var token = state.playToken;
     state.playingTts = true;
     var canSpeak = state.prefs.autoTts && ttsReadyNow();
@@ -1669,33 +1859,72 @@
       notify('未配置语音合成，当前以字幕模式通话');
     }
 
-    var cfg = canSpeak ? window.ttsCfg() : null;
-    // 预取第一句与下一句音频，减少句间停顿
+    if (!canSpeak) {
+      await rollLyricsSilently(lines, charName, token);
+      if (token === state.playToken) { state.playingTts = false; setSpeakingUi(false); }
+      return;
+    }
+
+    var cfg = window.ttsCfg();
+    // 按 ~22 字左右分批合成语音（贴合按秒计费接口，首句出声极快且避免单次超长失败；极短句自动合并防太碎）
+    var batches = buildTtsBatches(lines, 22);
     var prefetched = {};
-    var fetchOne = function (idx) {
-      if (!canSpeak || idx >= lines.length || prefetched[idx]) return;
-      var prep = prepareTtsCall(lines[idx], cfg, defaultIns);
-      if (!prep.text) { prefetched[idx] = Promise.resolve(null); return; }
-      prefetched[idx] = window.ttsBlob(prep.text, cfg, prep.instructions || undefined).catch(function () { return null; });
+    var fetchBatch = function (bIdx) {
+      if (bIdx >= batches.length || prefetched[bIdx]) return;
+      var joined = batches[bIdx].join(' ');
+      var prep = prepareTtsCall(joined, cfg, defaultIns);
+      if (!prep.text) { prefetched[bIdx] = Promise.resolve(null); return; }
+      prefetched[bIdx] = window.ttsBlob(prep.text, cfg, prep.instructions || undefined).catch(function () { return null; });
     };
 
-    for (var i = 0; i < lines.length; i++) {
+    for (var b = 0; b < batches.length; b++) {
       if (token !== state.playToken || state.phase !== 'connected') break;
-      var rawLine = lines[i];
-      pushLyric(rawLine, charName, rawLine, false);
+      var subLines = batches[b];
+      // 等待音频返回前先只展示第一句短歌词，绝不把整大段糊在屏幕上
+      pushLyric(subLines[0], charName, subLines[0], false);
+      fetchBatch(b);
+      fetchBatch(b + 1);
+      fetchBatch(b + 2);
+      var blob = await prefetched[b];
+      if (token !== state.playToken || state.phase !== 'connected') break;
 
-      if (canSpeak) {
-        fetchOne(i);
-        fetchOne(i + 1);
-        var blob = await prefetched[i];
-        if (token !== state.playToken || state.phase !== 'connected') break;
-        if (blob) {
-          await playBlobAudio(blob, token);
+      if (!blob) {
+        // 语音合成失败时，剩余句子平滑字幕滚动
+        if (subLines.length > 1) {
+          await waitMs(Math.min(3400, Math.max(1400, visibleLen(subLines[0]) * 135)));
+          await rollLyricsSilently(subLines.slice(1), charName, token);
         } else {
-          await waitMs(Math.min(3400, Math.max(1200, cleanDisplayText(rawLine).length * 95)));
+          await waitMs(Math.min(3400, Math.max(1400, visibleLen(subLines[0]) * 135)));
         }
+        continue;
+      }
+
+      if (subLines.length <= 1) {
+        await playBlobAudio(blob, token);
       } else {
-        await waitMs(Math.min(3400, Math.max(1300, cleanDisplayText(rawLine).length * 95)));
+        // 计算每句短歌词在整段音频里的权重占比（字数 + 句间自然停顿权重）
+        var weights = subLines.map(function (s) { return Math.max(4, visibleLen(s)) + 2.5; });
+        var totalW = weights.reduce(function (acc, w) { return acc + w; }, 0);
+        var thresholds = [];
+        var cum = 0;
+        for (var j = 0; j < weights.length; j++) {
+          thresholds.push(cum / totalW);
+          cum += weights[j];
+        }
+        var shownIdx = 0;
+        var estTotalSec = Math.max(2.5, totalW * 0.17);
+        await playBlobAudio(blob, token, function (ratio, curSec) {
+          if (token !== state.playToken || state.phase !== 'connected') return;
+          var r = ratio >= 0 ? ratio : Math.min(0.99, (curSec || 0) / estTotalSec);
+          var targetIdx = shownIdx;
+          while (targetIdx + 1 < subLines.length && r >= thresholds[targetIdx + 1]) {
+            targetIdx++;
+          }
+          if (targetIdx > shownIdx) {
+            shownIdx = targetIdx;
+            pushLyric(subLines[shownIdx], charName, subLines[shownIdx], false);
+          }
+        });
       }
     }
     if (token === state.playToken) { state.playingTts = false; setSpeakingUi(false); }
