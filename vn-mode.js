@@ -51,7 +51,7 @@
 
   /* -------------------- 全局偏好与状态 -------------------- */
   function loadPrefs() {
-    var def = { autoTts: true, inputMode: 'voice' };
+    var def = { autoTts: true, inputMode: 'voice', idleSpeakSec: 60 };
     try {
       var raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
       return Object.assign(def, raw || {});
@@ -141,6 +141,9 @@
     pendingUser: [],      // 用户刚说完/发完、等待点击「回复」带给 AI 的条目
     busyLLM: false,
     inCallRequest: false,
+    playingTts: false,
+    idleSec: 0,
+    idleNudgeCount: 0,
     abortCtrl: null,
 
     // 歌词字幕与语音播放队列
@@ -1130,10 +1133,21 @@
         ].join('');
       }
 
+      var idleOpts = [[0, '关闭'], [30, '30秒'], [45, '45秒'], [60, '1分钟'], [120, '2分钟']];
+      var curIdle = Number(state.prefs.idleSpeakSec) || 0;
+      var idleBtnsHtml = idleOpts.map(function (pair) {
+        var active = curIdle === pair[0];
+        return '<button type="button" class="xqcall-idle-opt" data-sec="' + pair[0] + '" style="border:0;padding:4px 9px;border-radius:999px;font-size:12px;cursor:pointer;background:' + (active ? '#07c160' : '#fff') + ';color:' + (active ? '#fff' : '#555') + ';font-weight:' + (active ? '600' : '400') + ';">' + pair[1] + '</button>';
+      }).join('');
+
       openSheet([
         '<div class="xqcall-sheet-hd">',
-        '  <div class="xqcall-sheet-title">立绘与场景管理</div>',
+        '  <div class="xqcall-sheet-title">通话设置与立绘场景</div>',
         '  <button type="button" class="xqcall-sheet-close" id="xqcall-sh-x">' + ICO.close + '</button>',
+        '</div>',
+        '<div style="background:#f5f6f8;border-radius:12px;padding:9px 11px;margin-bottom:10px;">',
+        '  <div style="font-size:12px;color:#555;margin-bottom:6px;display:flex;justify-content:space-between;align-items:center;"><span>冷场自动开口（仅通话中生效）</span><span style="color:#999;font-size:11px;">连续最多 2 次</span></div>',
+        '  <div style="display:flex;gap:6px;flex-wrap:wrap;">' + idleBtnsHtml + '</div>',
         '</div>',
         '<div class="xqcall-tabs">',
         '  <button type="button" class="xqcall-tab' + (curTab === 'sprites' ? ' on' : '') + '" id="xqcall-tab-sp">立绘 (' + assets.sprites.length + ')</button>',
@@ -1148,6 +1162,17 @@
       ].join(''));
 
       document.getElementById('xqcall-sh-x').onclick = closeSheet;
+      ui.sheet.querySelectorAll('.xqcall-idle-opt').forEach(function (btn) {
+        btn.onclick = function () {
+          var sec = Number(btn.getAttribute('data-sec')) || 0;
+          state.prefs.idleSpeakSec = sec;
+          state.idleSec = 0;
+          state.idleNudgeCount = 0;
+          savePrefs(state.prefs);
+          notify(sec ? ('已开启：安静 ' + sec + ' 秒后对方主动开口') : '已关闭冷场主动开口');
+          render();
+        };
+      });
       document.getElementById('xqcall-tab-sp').onclick = function () { curTab = 'sprites'; render(); };
       document.getElementById('xqcall-tab-bg').onclick = function () { curTab = 'bgs'; render(); };
 
@@ -1581,6 +1606,7 @@
       try { URL.revokeObjectURL(state.curAudioUrl); } catch (_) {}
       state.curAudioUrl = '';
     }
+    state.playingTts = false;
     setSpeakingUi(false);
   }
 
@@ -1636,6 +1662,7 @@
   async function playReplyLines(lines, charName, defaultIns) {
     stopCallTts();
     var token = state.playToken;
+    state.playingTts = true;
     var canSpeak = state.prefs.autoTts && ttsReadyNow();
     if (state.prefs.autoTts && !ttsReadyNow() && !state.ttsWarned) {
       state.ttsWarned = true;
@@ -1671,7 +1698,7 @@
         await waitMs(Math.min(3400, Math.max(1300, cleanDisplayText(rawLine).length * 95)));
       }
     }
-    if (token === state.playToken) setSpeakingUi(false);
+    if (token === state.playToken) { state.playingTts = false; setSpeakingUi(false); }
   }
 
   function waitMs(ms) {
@@ -1683,6 +1710,8 @@
     var txt = String(ui.textIn.value || '').trim();
     if (!txt) return;
     ui.textIn.value = '';
+    state.idleSec = 0;
+    state.idleNudgeCount = 0;
     state.pendingUser.push({ text: txt, ts: Date.now() });
     state.sessionTurns.push({ role: 'user', text: txt, rawText: txt, ts: Date.now() });
     pushLyric(txt, '我', '', true);
@@ -1691,6 +1720,8 @@
 
   async function startVoiceRecord() {
     if (state.recording) return;
+    state.idleSec = 0;
+    state.idleNudgeCount = 0;
     stopCallTts();
     try {
       var stream = await navigator.mediaDevices.getUserMedia({ audio: true });
@@ -1794,8 +1825,10 @@
     return lines.join('\n');
   }
 
-  async function triggerAiReply(autoHint) {
+  async function triggerAiReply(autoHint, isAutoNudge) {
     if (state.busyLLM || state.phase !== 'connected') return;
+    state.idleSec = 0;
+    if (!isAutoNudge) state.idleNudgeCount = 0;
     var char = state.charObj || window.cur;
     if (!char || typeof window.buildPrompt !== 'function' || typeof window.callLLM !== 'function') {
       notify('当前无法连接模型接口');
@@ -1961,13 +1994,35 @@
     stopTimer();
     state.connectedAt = Date.now();
     state.durationSec = 0;
+    state.idleSec = 0;
+    state.idleNudgeCount = 0;
     ui.topTimer.textContent = '00:00';
     ui.pipTime.textContent = '00:00';
     state.timerId = setInterval(function () {
+      if (state.phase !== 'connected') return;
       state.durationSec = Math.floor((Date.now() - state.connectedAt) / 1000);
       var t = fmtTimer(state.durationSec);
       ui.topTimer.textContent = t;
       ui.pipTime.textContent = t;
+
+      // 仅通话期间生效：长时间安静时 AI 主动找话题（最多连续提醒 2 次防挂机刷额度）
+      var idleLimit = Number(state.prefs.idleSpeakSec) || 0;
+      if (idleLimit <= 0 || state.idleNudgeCount >= 2 || document.hidden) return;
+      if (state.busyLLM || state.playingTts || state.recording) {
+        state.idleSec = 0;
+        return;
+      }
+      if (state.pendingUser.length > 0 || (ui.textIn && ui.textIn.value.trim())) return;
+
+      state.idleSec += 1;
+      if (state.idleSec >= idleLimit) {
+        state.idleSec = 0;
+        state.idleNudgeCount += 1;
+        var nudgeHint = state.idleNudgeCount === 1
+          ? ('（电话那头已经安静了约 ' + idleLimit + ' 秒，对方一直没说话。请自然地主动找话题开口，比如随口问问对方在干嘛、聊聊你手头正在做的事，或者轻声逗逗对方）')
+          : '（电话那头又安静了一会儿，对方还是没出声，可能在忙或者走神了。你可以轻声关心一句或随口念叨两句陪着对方）';
+        triggerAiReply(nudgeHint, true);
+      }
     }, 1000);
   }
 
