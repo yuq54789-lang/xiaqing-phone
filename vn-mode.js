@@ -385,8 +385,15 @@
     return h > 0 ? (h + ':' + mm + ':' + rr) : (mm + ':' + rr);
   }
 
-  function stripCallTags(text) {
+  function stripMetaXmlTags(text) {
     return String(text || '')
+      .replace(/<\s*(?:状态|心声|朋友圈|status|thought|moment)[^>]*>[\s\S]*?<\/\s*(?:状态|心声|朋友圈|status|thought|moment)\s*>/gi, '')
+      .replace(/<\s*(?:状态|心声|朋友圈)[^>]*>[^\n]*/gi, '')
+      .trim();
+  }
+
+  function stripCallTags(text) {
+    return stripMetaXmlTags(text)
       .replace(/[\[［]\s*(?:立绘|表情|场景|背景|语气)\s*[:：]\s*[^\]］]+[\]］]/g, '')
       .replace(/[\[［]\s*(?:发起(?:视频|语音)通话|通话回复)\s*[\]］]/g, '')
       .replace(/\n{3,}/g, '\n\n')
@@ -478,14 +485,18 @@
 
   function buildLocalSummary(turns) {
     if (!turns || !turns.length) return '简短通话';
-    var texts = [];
+    var items = [];
     for (var i = 0; i < turns.length; i++) {
-      var t = cleanDisplayText(turns[i].text || turns[i].rawText || '');
-      if (t && !/^🎤/.test(t)) texts.push(t);
+      var t = cleanDisplayText(turns[i].text || turns[i].rawText || '').replace(/\s+/g, ' ');
+      if (t && !/^🎤/.test(t)) {
+        var who = turns[i].role === 'user' ? '我' : 'TA';
+        items.push(who + '：' + (t.length > 22 ? t.slice(0, 21) + '…' : t));
+      }
     }
-    if (!texts.length) return '聊了几句语音';
-    var joined = texts.slice(-3).join(' / ');
-    if (joined.length > 44) joined = joined.slice(0, 43) + '…';
+    if (!items.length) return '聊了几句语音';
+    var picked = items.length <= 3 ? items : [items[0], '…', items[items.length - 2], items[items.length - 1]];
+    var joined = picked.join(' / ');
+    if (joined.length > 76) joined = joined.slice(0, 75) + '…';
     return joined;
   }
 
@@ -580,14 +591,14 @@
       '@keyframes xqcallFadeIn{from{opacity:0;transform:scale(.98);}to{opacity:1;transform:scale(1);}}',
 
       /* 背景层与立绘层 */
-      '.xqcall-bg-layer{position:absolute;inset:0;z-index:1;overflow:hidden;background:radial-gradient(circle at 50% 28%,#273247 0%,#0f131b 75%);}',
+      '.xqcall-bg-layer{position:absolute;top:0;left:0;right:0;height:var(--xqcall-vh,100vh);z-index:1;overflow:hidden;background:radial-gradient(circle at 50% 28%,#273247 0%,#0f131b 75%);}',
       '.xqcall-bg-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transition:opacity .45s ease,transform .5s ease;}',
       '.xqcall-bg-blur{position:absolute;inset:-24px;width:calc(100% + 48px);height:calc(100% + 48px);object-fit:cover;filter:blur(34px) brightness(.44) saturate(1.15);transform:scale(1.06);}',
       '.xqcall-bg-vignette{position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,10,16,.52) 0%,rgba(8,10,16,.06) 28%,rgba(8,10,16,.08) 62%,rgba(8,10,16,.72) 100%);pointer-events:none;}',
 
-      '.xqcall-stage{position:absolute;inset:0;z-index:2;display:flex;align-items:flex-end;justify-content:center;pointer-events:none;overflow:hidden;}',
+      '.xqcall-stage{position:absolute;top:0;left:0;right:0;height:var(--xqcall-vh,100vh);z-index:2;display:flex;align-items:flex-end;justify-content:center;pointer-events:none;overflow:hidden;}',
       '.xqcall-sprite-wrap{position:relative;display:flex;align-items:flex-end;justify-content:center;width:100%;height:100%;transition:opacity .35s ease;}',
-      '.xqcall-sprite-media{max-height:86vh;max-width:96vw;object-fit:contain;transform-origin:bottom center;transition:transform .35s cubic-bezier(.2,.8,.2,1),filter .3s ease;animation:xqcallBreathe 5.2s ease-in-out infinite;}',
+      '.xqcall-sprite-media{max-height:calc(var(--xqcall-vh,100vh) * 0.88);max-width:96vw;object-fit:contain;transform-origin:bottom center;transition:transform .35s cubic-bezier(.2,.8,.2,1),filter .3s ease;animation:xqcallBreathe 5.2s ease-in-out infinite;-webkit-mask-image:linear-gradient(to bottom,#000 0%,#000 76%,transparent 100%);mask-image:linear-gradient(to bottom,#000 0%,#000 76%,transparent 100%);}',
       '.xqcall-sprite-media.speaking{filter:drop-shadow(0 0 18px rgba(255,255,255,.18));}',
       '@keyframes xqcallBreathe{0%,100%{margin-bottom:0px;}50%{margin-bottom:4px;}}',
 
@@ -617,18 +628,18 @@
       '.xqcall-lyric-prev{font-size:13.5px;line-height:1.48;color:rgba(255,255,255,.46);text-shadow:0 1px 4px rgba(0,0,0,.85),0 0 12px rgba(0,0,0,.65);margin-bottom:6px;max-width:92%;transform:translateY(-2px);transition:opacity .45s ease,transform .45s ease;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;}',
       '.xqcall-lyric-curr{font-size:17px;font-weight:500;line-height:1.52;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.95),0 2px 12px rgba(0,0,0,.85),0 0 22px rgba(0,0,0,.65);max-width:94%;pointer-events:auto;cursor:pointer;animation:xqLyricIn .36s cubic-bezier(.22,1,.36,1);}',
       '.xqcall-lyric-curr.user-line{color:#e7f9ee;}',
-      '.xqcall-lyric-speaker{font-size:11.5px;letter-spacing:.6px;color:rgba(255,255,255,.68);text-shadow:0 1px 6px rgba(0,0,0,.9);margin-bottom:3px;}',
+      '.xqcall-lyric-speaker{display:none !important;}',
       '@keyframes xqLyricIn{from{opacity:0;transform:translateY(10px);}to{opacity:1;transform:translateY(0);}}',
 
       /* 底部交互区：语音说话 / 打字 + 回复按钮 + 微信式圆按钮行 */
       '.xqcall-dock{position:relative;z-index:10;padding:8px 16px calc(env(safe-area-inset-bottom,16px) + 16px);display:flex;flex-direction:column;gap:14px;}',
-      '.xqcall-input-row{display:flex;align-items:center;gap:8px;}',
+      '.xqcall-input-row{display:flex;align-items:center;gap:8px;width:100%;max-width:100%;box-sizing:border-box;}',
       '.xqcall-mode-sw{width:42px;height:42px;border-radius:50%;border:none;background:rgba(255,255,255,.15);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;}',
       '.xqcall-mic-btn{flex:1;height:42px;border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(255,255,255,.14);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);color:#fff;font-size:14.5px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:7px;cursor:pointer;transition:background .15s,transform .12s;}',
       '.xqcall-mic-btn.rec{background:rgba(7,193,96,.85);border-color:#07c160;transform:scale(.98);}',
-      '.xqcall-text-wrap{flex:1;display:none;align-items:center;gap:6px;height:42px;border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(18,22,30,.52);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:0 6px 0 14px;}',
+      '.xqcall-text-wrap{flex:1 1 0;min-width:0;overflow:hidden;display:none;align-items:center;gap:6px;height:42px;border-radius:22px;border:1px solid rgba(255,255,255,.22);background:rgba(18,22,30,.52);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);padding:0 6px 0 12px;box-sizing:border-box;}',
       '.xqcall-text-wrap.show{display:flex;}',
-      '.xqcall-text-in{flex:1;min-width:0;border:none;background:transparent;color:#fff;font-size:14.5px;outline:none;}',
+      '.xqcall-text-in{flex:1 1 0;width:0;min-width:0;border:none;background:transparent;color:#fff;font-size:14.5px;outline:none;}',
       '.xqcall-text-in::placeholder{color:rgba(255,255,255,.5);}',
       '.xqcall-send-btn{width:32px;height:32px;border-radius:50%;border:none;background:rgba(255,255,255,.18);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex-shrink:0;}',
       '.xqcall-reply-btn{height:42px;padding:0 15px;border-radius:22px;border:none;background:#07c160;color:#fff;font-size:14px;font-weight:600;display:inline-flex;align-items:center;gap:5px;cursor:pointer;flex-shrink:0;box-shadow:0 4px 14px rgba(7,193,96,.35);transition:opacity .15s,transform .12s;}',
@@ -636,6 +647,8 @@
       '.xqcall-reply-btn.busy{opacity:.65;pointer-events:none;}',
 
       '.xqcall-ctrl-row{display:flex;align-items:center;justify-content:space-around;padding:2px 6px;}',
+      '#' + OVERLAY_ID + '.kb-open .xqcall-ctrl-row{display:none;}',
+      '#' + OVERLAY_ID + '.kb-open .xqcall-dock{padding-bottom:10px;}',
       '.xqcall-ctrl-item{display:flex;flex-direction:column;align-items:center;gap:6px;}',
       '.xqcall-ctrl-btn{width:54px;height:54px;border-radius:50%;border:none;background:rgba(255,255,255,.15);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);color:#fff;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;transition:transform .14s,background .18s;}',
       '.xqcall-ctrl-btn:active{transform:scale(.92);}',
@@ -644,12 +657,22 @@
       '.xqcall-ctrl-btn.active-on{background:#fff;color:#111;}',
       '.xqcall-ctrl-lbl{font-size:11.5px;color:rgba(255,255,255,.76);text-shadow:0 1px 4px rgba(0,0,0,.6);}',
 
-      /* 微信风格极简电话悬浮窗（纯胶囊，无人像小窗） */
-      '#xqcall-pip{position:fixed;right:14px;top:110px;z-index:9650;display:none;align-items:center;gap:7px;padding:9px 13px;border-radius:26px;background:rgba(255,255,255,.96);color:#07c160;box-shadow:0 6px 22px rgba(0,0,0,.22),0 0 0 1px rgba(0,0,0,.05);cursor:pointer;touch-action:none;user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;}',
+      /* 微信风格双形态悬浮窗：语音=圆角矩形(上图标下时间)，视频=实时立绘画面小窗 */
+      '#xqcall-pip{position:fixed;right:14px;top:110px;z-index:9650;display:none;cursor:pointer;touch-action:none;user-select:none;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif;overflow:hidden;box-shadow:0 8px 26px rgba(0,0,0,.26),0 0 0 1px rgba(0,0,0,.06);}',
       '#xqcall-pip.show{display:flex;}',
-      '#xqcall-pip .pip-ico{display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;}',
-      '#xqcall-pip .pip-time{font-size:13.5px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:.2px;}',
-      '#xqcall-pip .pip-dot{width:6px;height:6px;border-radius:50%;background:#07c160;opacity:0;transition:opacity .2s;}',
+      '#xqcall-pip.pip-voice{width:68px;height:70px;border-radius:16px;background:rgba(255,255,255,.96);color:#07c160;flex-direction:column;align-items:center;justify-content:center;gap:4px;}',
+      '#xqcall-pip.pip-voice .pip-stage{display:none;}',
+      '#xqcall-pip.pip-voice .pip-ico{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;color:#07c160;}',
+      '#xqcall-pip.pip-voice .pip-time{font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;color:#07c160;line-height:1;}',
+      '#xqcall-pip.pip-voice .pip-dot{position:absolute;top:7px;right:7px;width:6px;height:6px;border-radius:50%;background:#07c160;opacity:0;}',
+      '#xqcall-pip.pip-video{width:96px;height:142px;border-radius:16px;background:#121620;color:#fff;flex-direction:column;align-items:center;justify-content:flex-end;}',
+      '#xqcall-pip.pip-video .pip-ico{display:none;}',
+      '#xqcall-pip.pip-video .pip-stage{position:absolute;inset:0;overflow:hidden;background:radial-gradient(circle at 50% 30%,#273247,#10141c);}',
+      '#xqcall-pip.pip-video .pip-bg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:brightness(.82);}',
+      '#xqcall-pip.pip-video .pip-sp{position:absolute;left:50%;bottom:0;transform:translateX(-50%);max-height:94%;max-width:100%;object-fit:contain;}',
+      '#xqcall-pip.pip-video .pip-shade{position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.05) 50%,rgba(0,0,0,.72) 100%);pointer-events:none;}',
+      '#xqcall-pip.pip-video .pip-time{position:relative;z-index:2;font-size:11.5px;font-weight:600;font-variant-numeric:tabular-nums;color:#fff;margin-bottom:7px;text-shadow:0 1px 4px rgba(0,0,0,.85);}',
+      '#xqcall-pip.pip-video .pip-dot{position:absolute;top:7px;right:7px;z-index:3;width:7px;height:7px;border-radius:50%;background:#07c160;box-shadow:0 0 0 2px rgba(7,193,96,.35);opacity:.85;}',
       '#xqcall-pip.speaking .pip-dot{opacity:1;animation:xqPipBlink 1s infinite;}',
       '@keyframes xqPipBlink{0%,100%{opacity:.25;}50%{opacity:1;}}',
 
@@ -751,10 +774,20 @@
     ].join('');
     document.body.appendChild(ov);
 
-    // 2. 微信风格极简电话悬浮窗（纯胶囊，无人像小窗）
+    // 2. 微信风格双形态悬浮窗（视频=立绘小窗，语音=圆角矩形上图标下时间）
     var pip = document.createElement('div');
     pip.id = 'xqcall-pip';
-    pip.innerHTML = '<span class="pip-ico">' + ICO.phoneFill + '</span><span class="pip-time" id="xqcall-pip-time">00:00</span><span class="pip-dot"></span>';
+    pip.className = 'pip-voice';
+    pip.innerHTML = [
+      '<div class="pip-stage" id="xqcall-pip-stage">',
+      '  <img class="pip-bg" id="xqcall-pip-bg" style="display:none" alt="">',
+      '  <div id="xqcall-pip-sp-wrap"></div>',
+      '  <div class="pip-shade"></div>',
+      '</div>',
+      '<span class="pip-ico">' + ICO.phoneFill + '</span>',
+      '<span class="pip-time" id="xqcall-pip-time">00:00</span>',
+      '<span class="pip-dot"></span>'
+    ].join('');
     document.body.appendChild(pip);
 
     // 3. 通用底部弹层（入口菜单 / 素材管理 / 通话记录）
@@ -793,6 +826,8 @@
       replyLbl: document.getElementById('xqcall-reply-lbl'),
       ctrlRow: document.getElementById('xqcall-ctrl-row'),
       pip: pip,
+      pipBg: document.getElementById('xqcall-pip-bg'),
+      pipSpWrap: document.getElementById('xqcall-pip-sp-wrap'),
       pipTime: document.getElementById('xqcall-pip-time'),
       sheetMask: mask,
       sheet: document.getElementById('xqcall-sheet')
@@ -828,6 +863,16 @@
       if (state.recording) stopVoiceRecord();
       else startVoiceRecord();
     };
+
+    var fullVh = window.innerHeight || 800;
+    ui.ov.style.setProperty('--xqcall-vh', fullVh + 'px');
+    window.addEventListener('resize', function () {
+      var h = window.innerHeight || 800;
+      if (h > fullVh) { fullVh = h; ui.ov.style.setProperty('--xqcall-vh', fullVh + 'px'); }
+      if (document.activeElement !== ui.textIn && h >= fullVh - 80) ui.ov.classList.remove('kb-open');
+    });
+    ui.textIn.onfocus = function () { ui.ov.classList.add('kb-open'); };
+    ui.textIn.onblur = function () { setTimeout(function () { if (document.activeElement !== ui.textIn) ui.ov.classList.remove('kb-open'); }, 120); };
 
     ui.sendBtn.onclick = function () { commitTypedInput(); };
     ui.textIn.onkeydown = function (e) {
@@ -1184,6 +1229,48 @@
     }
   }
 
+  function renderPipVisuals() {
+    if (!ui.pip) return;
+    var isVid = state.mode === 'video';
+    ui.pip.classList.toggle('pip-video', isVid);
+    ui.pip.classList.toggle('pip-voice', !isVid);
+    if (!isVid) return;
+
+    var char = state.charObj || window.cur || {};
+    var assets = state.assets || defaultAssets();
+    if (assets.bgs.length && assets.bgs[assets.bgIdx]) {
+      ui.pipBg.src = assets.bgs[assets.bgIdx].dataUrl;
+      ui.pipBg.style.display = 'block';
+    } else if (char.avatar) {
+      ui.pipBg.src = char.avatar;
+      ui.pipBg.style.display = 'block';
+    } else {
+      ui.pipBg.style.display = 'none';
+    }
+
+    if (assets.sprites.length && assets.sprites[assets.spriteIdx]) {
+      var sp = assets.sprites[assets.spriteIdx];
+      var existing = ui.pipSpWrap.firstElementChild;
+      if (!existing || existing.getAttribute('data-sp-id') !== sp.id) {
+        ui.pipSpWrap.innerHTML = '';
+        var el;
+        if (isVideoUrl(sp.dataUrl)) {
+          el = document.createElement('video');
+          el.src = sp.dataUrl;
+          el.muted = true; el.loop = true; el.playsInline = true; el.autoplay = true;
+        } else {
+          el = document.createElement('img');
+          el.src = sp.dataUrl;
+        }
+        el.className = 'pip-sp';
+        el.setAttribute('data-sp-id', sp.id);
+        ui.pipSpWrap.appendChild(el);
+      }
+    } else {
+      ui.pipSpWrap.innerHTML = '';
+    }
+  }
+
   function renderStageVisuals() {
     var char = state.charObj || window.cur || {};
     var assets = state.assets || defaultAssets();
@@ -1251,6 +1338,7 @@
     updateTtsButton();
     updateInputModeUi();
     renderControls();
+    renderPipVisuals();
   }
 
   function updateTtsButton() {
@@ -1533,8 +1621,9 @@
     });
     if (!dataUrl) return;
 
-    // 1) 若已配置 STT，直接转文字
-    if (typeof window.sttReady === 'function' && window.sttReady() && typeof window.sttTranscribe === 'function') {
+    // 1) 仅当用户在设置里明确选了「转文字发送 (voiceSend=text)」时才走 STT；默认与聊天页一致，直接发原始语音音频给模型
+    var wantTextStt = window.settings && window.settings.voiceSend === 'text';
+    if (wantTextStt && typeof window.sttReady === 'function' && window.sttReady() && typeof window.sttTranscribe === 'function') {
       ui.micLbl.textContent = '正在识别语音…';
       try {
         var text = String(await window.sttTranscribe(dataUrl) || '').trim();
@@ -1573,7 +1662,7 @@
 
     var lines = [
       '\n\n【当前状态：实时' + (isVid ? '视频通话' : '语音通话') + '中（已通话 ' + fmtTimer(state.durationSec) + '）】',
-      '- 你正在和对方通电话，每一句话都会直接念出来。请用自然口语回复，每次 1～3 句简短对话即可，不要写长篇大论，不要写括号里的旁白或动作描写。',
+      '- 你正在和对方通电话，每一句话都会直接念出来。按你平时的人设和聊天习惯自然说话即可，不要写括号里的旁白或动作描写，也不要输出 <状态>、<心声>、<朋友圈> 等标签。',
       (ttsReadyNow() && window.ttsCfg().format === 'elevenlabs'
         ? '- 当前使用 ElevenLabs 语音：可自然夹带少量英文方括号语气词如 [sighs] [laughs] [whispers] 来控制情绪与停顿（字幕会自动隐藏）。'
         : '- 当前使用 OpenAI 兼容语音：如需控制音量/语速/情绪强度，可在回复开头写 [语气:语速放慢，轻声带着点委屈]（不会读出）；正文里可自然穿插声音表情标签（字幕会自动隐藏），请从词表原样选用：' + (Array.isArray(window.TTS_TAGS) ? window.TTS_TAGS.map(function (x) { return '[' + x + ']'; }).join('、') : '[笑]、[轻笑]、[叹气]、[喘息]、[耳语]、[停顿]、[哽咽]、[闷哼]') + '。')
@@ -1650,7 +1739,7 @@
         maxTokens: Number(s.maxOutTokens) || 0,
         system: sys,
         messages: msgs,
-        stream: false,
+        stream: !!s.stream,
         signal: ctrl.signal
       });
       } finally {
@@ -1861,10 +1950,7 @@
         summary: localSum,
         log: turns
       });
-      // 若通话超过 3 轮，后台静默提炼一句更精炼的 25 字概要，绝不阻塞挂断体验
-      if (savedMsg && turns.length >= 4) {
-        refineSummaryAsync(savedMsg, turns);
-      }
+      // 纯本地拼接概要，挂断 0 请求
     } else if (status === 'cancelled') {
       await saveCallRecordMessage(cid, {
         mode: mode,
@@ -1894,6 +1980,7 @@
     if (state.phase === 'idle') return;
     state.minimized = true;
     ui.ov.classList.remove('show');
+    renderPipVisuals();
     ui.pip.classList.add('show');
     ui.pipTime.textContent = fmtTimer(state.durationSec);
   }
@@ -1973,7 +2060,7 @@
         maxTokens: 60,
         system: '用一句不超过28个字的中文客观概括下面这通电话的核心内容，只输出概括本身，不要前缀或标点堆砌。',
         messages: [{ role: 'user', content: transcript }],
-        stream: false
+        stream: !!s.stream
       }); } finally { state.inCallRequest = false; }
       sum = String(sum || '').replace(/^概要[:：]\s*/, '').replace(/\s+/g, ' ').trim();
       if (!sum || sum.length > 60) return;
