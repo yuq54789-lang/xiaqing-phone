@@ -635,14 +635,23 @@
     for (var i = 0; i < turns.length; i++) {
       var t = cleanDisplayText(turns[i].text || turns[i].rawText || '').replace(/\s+/g, ' ').trim();
       if (t && !/^🎤/.test(t)) {
-        var who = turns[i].role === 'user' ? '我' : 'TA';
-        items.push(who + '：' + smartClip(t, 28));
+        var who = turns[i].role === 'user' ? '我' : '对方';
+        items.push(who + '：' + smartClip(t, 42));
       }
     }
     if (!items.length) return '聊了几句语音';
-    var picked = items.length <= 3 ? items : [items[0], '…', items[items.length - 2], items[items.length - 1]];
+    var picked;
+    if (items.length <= 6) {
+      picked = items;
+    } else {
+      picked = [];
+      for (var k = 0; k < 6; k++) {
+        var idx = Math.round(k * (items.length - 1) / 5);
+        picked.push(items[idx]);
+      }
+    }
     var joined = picked.join(' / ');
-    if (joined.length > 110) joined = smartClip(joined, 110);
+    if (joined.length > 280) joined = smartClip(joined, 280);
     return joined;
   }
 
@@ -1433,21 +1442,7 @@
         aiBtn.disabled = true;
         aiBtn.textContent = '总结中…';
         try {
-          var s = window.settings || {};
-          var transcript = logs.slice(-24).map(function (t) {
-            return (t.role === 'user' ? '用户' : (charName || '对方')) + '：' + cleanDisplayText(t.text || t.rawText || '');
-          }).join('\n');
-          var out = await window.callLLM({
-            base: s.baseUrl,
-            key: s.apiKey,
-            model: s.model,
-            temperature: 0.3,
-            maxTokens: 120,
-            system: '用一句简短自然的中文（20~45字）概括下面这通电话聊的核心内容与结果，不要加前缀、不要换行。',
-            messages: [{ role: 'user', content: transcript }],
-            stream: !!s.stream
-          });
-          var cleanSum = String(out || '').replace(/\s+/g, ' ').replace(/^概要[：:]\s*/, '').trim();
+          var cleanSum = await generateDetailedCallSummary(logs, charName);
           if (cleanSum) {
             rec.summary = cleanSum;
             var sumEl = document.getElementById('xqcall-sh-sum');
@@ -2510,6 +2505,8 @@
     resetToIdle();
 
     if (wasConnected) {
+      var charObj = state.charObj || window.cur;
+      var charName = (charObj && charObj.name) || '对方';
       var localSum = buildLocalSummary(turns);
       var savedMsg = await saveCallRecordMessage(cid, {
         mode: mode,
@@ -2519,7 +2516,10 @@
         summary: localSum,
         log: turns
       });
-      // 纯本地拼接概要，挂断 0 请求
+      // 方案 A：挂断后后台自动用副 API（未配置则用主 API）生成 150~350 字详细通话纪要，写回记录供后续聊天与记忆库使用
+      if (savedMsg && turns.length >= 2) {
+        refineSummaryAsync(savedMsg, turns, charName);
+      }
     } else if (status === 'cancelled') {
       await saveCallRecordMessage(cid, {
         mode: mode,
@@ -2615,7 +2615,13 @@
       log: turns,
       ts: draft.updatedAt || Date.now()
     }).then(function (saved) {
-      if (saved) notify('已自动保存上次意外中断的通话记录');
+      if (saved) {
+        notify('已自动保存上次意外中断的通话记录');
+        if (turns.length >= 2) {
+          var cName = (window.cur && window.cur.id === draft.cid && window.cur.name) || '对方';
+          refineSummaryAsync(saved, turns, cName);
+        }
+      }
     });
   }
 
@@ -2671,32 +2677,69 @@
     return m;
   }
 
-  async function refineSummaryAsync(msgObj, turns) {
+  function getSummaryApiCfg() {
+    var s = window.settings || {};
+    if (typeof window.secondaryApi === 'function') {
+      try {
+        var sec = window.secondaryApi();
+        if (sec && sec.base && sec.model) return sec;
+      } catch (_) {}
+    }
+    return {
+      base: s.secBaseUrl || s.baseUrl || '',
+      key: s.secBaseUrl ? (s.secApiKey || '') : (s.apiKey || ''),
+      model: s.secModel || s.model || ''
+    };
+  }
+
+  async function generateDetailedCallSummary(turns, charName) {
+    var api = getSummaryApiCfg();
+    var s = window.settings || {};
+    if (!api.base || !api.model || typeof window.callLLM !== 'function') return '';
+    var lines = (turns || []).slice(-100).map(function (t) {
+      var txt = cleanDisplayText(t.text || t.rawText || '').replace(/\s+/g, ' ').trim();
+      if (!txt || /^🎤/.test(txt)) return '';
+      return (t.role === 'user' ? '用户' : (charName || '对方')) + '：' + txt;
+    }).filter(Boolean);
+    if (!lines.length) return '';
+    var transcript = lines.join('\n');
+    if (transcript.length > 12000) transcript = transcript.slice(-12000);
+    var temp = (s.memTemp != null && s.memTemp !== '' && !isNaN(Number(s.memTemp))) ? Number(s.memTemp) : 0.25;
+    var prevInCall = state.inCallRequest;
+    state.inCallRequest = true;
+    var out = '';
     try {
-      var s = window.settings || {};
-      if (!s.baseUrl || !s.model || typeof window.callLLM !== 'function') return;
-      var transcript = turns.slice(-20).map(function (t) {
-        return (t.role === 'user' ? '我' : 'TA') + '：' + cleanDisplayText(t.text || t.rawText || '');
-      }).join('\n');
-      state.inCallRequest = true;
-      var sum;
-      try { sum = await window.callLLM({
-        base: s.baseUrl,
-        key: s.apiKey,
-        model: s.model,
-        temperature: 0.3,
-        maxTokens: 60,
-        system: '用一句不超过28个字的中文客观概括下面这通电话的核心内容，只输出概括本身，不要前缀或标点堆砌。',
+      out = await window.callLLM({
+        base: api.base,
+        key: api.key,
+        model: api.model,
+        temperature: temp,
+        maxTokens: 600,
+        system: '你是客观的通话纪要整理助手。请把下面这通语音/视频通话的完整对话整理成一段条理清晰、信息完整的中文纪要（150~350字；如果对话本来就很短，就按实际内容如实精简，不要编造）：\n- 覆盖聊过的所有主要话题、关键细节、双方态度与情绪变化，以及达成的约定或决定；\n- 直接输出纯文本纪要，不要加“概要：”等前缀，不要分点编号，不要使用 Markdown 符号。',
         messages: [{ role: 'user', content: transcript }],
         stream: !!s.stream
-      }); } finally { state.inCallRequest = false; }
-      sum = String(sum || '').replace(/^概要[:：]\s*/, '').replace(/\s+/g, ' ').trim();
-      if (!sum || sum.length > 60) return;
+      });
+    } finally {
+      state.inCallRequest = prevInCall;
+    }
+    return String(out || '').replace(/\s+/g, ' ').replace(/^(?:通话)?(?:概要|纪要|总结)[：:]\s*/, '').trim();
+  }
+
+  async function refineSummaryAsync(msgObj, turns, charName) {
+    try {
+      if (!msgObj || !msgObj.id || !msgObj.meta || !msgObj.meta.callRecord) return;
+      var sum = await generateDetailedCallSummary(turns, charName);
+      if (!sum || sum.length > 900) return;
       var rec = msgObj.meta.callRecord;
       rec.summary = sum;
       var modeTxt = rec.mode === 'video' ? '视频通话' : '语音通话';
       msgObj.content = '[' + modeTxt + ' ' + fmtTimer(rec.durationSec) + '] 概要：' + sum;
       await window.dbPut('messages', msgObj);
+      var sumEl = document.getElementById('xqcall-sh-sum');
+      if (sumEl && sumEl.isConnected) {
+        sumEl.textContent = '概要：' + sum;
+      }
+      notify('通话纪要已自动生成');
     } catch (_) {}
   }
 
