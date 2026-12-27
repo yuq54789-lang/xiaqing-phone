@@ -2703,18 +2703,18 @@
     var raw = '';
     try { raw = localStorage.getItem(ACTIVE_CALL_DRAFT_KEY) || ''; } catch (_) { return; }
     if (!raw) return;
-    if (typeof window.dbPut !== 'function') {
-      if ((attempt || 0) < 20) {
+    // 必须等 core.js 的 IndexedDB (window.db) 真正打开后再写入，否则 dbPut 会因为 db===null 静默失败
+    if (typeof window.dbPut !== 'function' || !window.db) {
+      if ((attempt || 0) < 35) {
         _draftRecoveryStarted = true;
-        setTimeout(function () { recoverInterruptedCall((attempt || 0) + 1); }, 350);
+        setTimeout(function () { recoverInterruptedCall((attempt || 0) + 1); }, 300);
       }
       return;
     }
     _draftRecoveryStarted = true;
-    clearActiveCallDraft();
     var draft = null;
-    try { draft = JSON.parse(raw); } catch (_) { return; }
-    if (!draft || !draft.cid) return;
+    try { draft = JSON.parse(raw); } catch (_) { clearActiveCallDraft(); return; }
+    if (!draft || !draft.cid) { clearActiveCallDraft(); return; }
     var turns = Array.isArray(draft.turns) ? draft.turns : [];
     var localSum = buildLocalSummary(turns);
     saveCallRecordMessage(draft.cid, {
@@ -2727,11 +2727,15 @@
       ts: draft.updatedAt || Date.now()
     }).then(function (saved) {
       if (saved) {
+        // 确认真正写进数据库后才清理草稿，绝不提前删掉导致丢失
+        clearActiveCallDraft();
         notify('已自动保存上次意外中断的通话记录');
         if (turns.length >= 2) {
           var cName = (window.cur && window.cur.id === draft.cid && window.cur.name) || '对方';
           refineSummaryAsync(saved, turns, cName);
         }
+      } else if ((attempt || 0) < 35) {
+        setTimeout(function () { recoverInterruptedCall((attempt || 0) + 1); }, 500);
       }
     });
   }
@@ -2784,8 +2788,10 @@
           }
         }
       }
-    } catch (_) {}
-    return m;
+      return m;
+    } catch (_) {
+      return null;
+    }
   }
 
   function getSummaryApiCfg() {
