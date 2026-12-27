@@ -692,9 +692,8 @@
     runtime.exts = await dbGetAllExts();
     body.innerHTML = '';
 
-    var vnLoaded = !!document.getElementById('xqvn-overlay');
-    var enabledCnt = runtime.exts.filter(function (x) { return x.enabled; }).length + (vnLoaded ? 1 : 0);
-    var totalCnt = runtime.exts.length + (vnLoaded ? 1 : 0);
+    var enabledCnt = runtime.exts.filter(function (x) { return x.enabled; }).length;
+    var totalCnt = runtime.exts.length;
 
     // 1) 顶部栏：左侧返回，右侧「导入」与「保存」放在最顶上
     var topNav = document.createElement('div');
@@ -736,8 +735,7 @@
     [
       ['all', '全部'],
       ['on', '已启用'],
-      ['off', '未启用'],
-      ['builtin', '内置']
+      ['off', '未启用']
     ].forEach(function (pair) {
       var tb = document.createElement('button');
       tb.className = 'xqext-tab' + (runtime.filter === pair[0] ? ' active' : '');
@@ -755,18 +753,8 @@
     runtime.exts.forEach(function (rec, idx) {
       if (runtime.filter === 'on' && !rec.enabled) return;
       if (runtime.filter === 'off' && rec.enabled) return;
-      if (runtime.filter === 'builtin') return;
       rows.push({ kind: 'user', rec: rec, colorIdx: idx });
     });
-    if (vnLoaded && (runtime.filter === 'all' || runtime.filter === 'on' || runtime.filter === 'builtin')) {
-      rows.push({
-        kind: 'builtin',
-        colorIdx: runtime.exts.length,
-        name: '文游模式',
-        sub: '内置模块 · 立绘动图、柔散与点击推进',
-        enabled: true
-      });
-    }
 
     if (!rows.length) {
       var emp = document.createElement('div');
