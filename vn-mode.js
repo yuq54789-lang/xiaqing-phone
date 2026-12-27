@@ -1428,7 +1428,7 @@
       '  <button type="button" class="xqcall-sheet-close" id="xqcall-sh-x">' + ICO.close + '</button>',
       '</div>',
       '<div style="display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:#555;background:#f5f6f8;padding:8px 12px;border-radius:10px;">',
-      '  <div id="xqcall-sh-sum" style="flex:1;min-width:0;line-height:1.5;">概要：' + escHtml(rec.summary || '简短通话') + '</div>',
+      '  <div id="xqcall-sh-sum" style="flex:1;min-width:0;line-height:1.55;max-height:140px;overflow-y:auto;-webkit-overflow-scrolling:touch;white-space:pre-wrap;word-break:break-word;">概要：' + escHtml(rec.summary || '简短通话') + '</div>',
       (canAiRefine ? '  <button type="button" id="xqcall-sh-ai-sum" style="flex:0 0 auto;border:0;background:#fff;color:#07c160;font-size:12px;font-weight:600;padding:4px 9px;border-radius:999px;box-shadow:0 1px 3px rgba(0,0,0,0.08);cursor:pointer;">✨ AI 润色</button>' : ''),
       '</div>',
       '<div class="xqcall-log-list">' + rowsHtml + '</div>'
@@ -2821,7 +2821,7 @@
         key: api.key,
         model: api.model,
         temperature: temp,
-        maxTokens: 600,
+        maxTokens: Number(s.maxOutTokens) || 0,
         system: '你是客观的通话纪要整理助手。请把下面这通语音/视频通话的完整对话整理成一段条理清晰、信息完整的中文纪要（150~350字；如果对话本来就很短，就按实际内容如实精简，不要编造）：\n- 覆盖聊过的所有主要话题、关键细节、双方态度与情绪变化，以及达成的约定或决定；\n- 直接输出纯文本纪要，不要加“概要：”等前缀，不要分点编号，不要使用 Markdown 符号。',
         messages: [{ role: 'user', content: transcript }],
         stream: !!s.stream
@@ -2836,7 +2836,7 @@
     try {
       if (!msgObj || !msgObj.id || !msgObj.meta || !msgObj.meta.callRecord) return;
       var sum = await generateDetailedCallSummary(turns, charName);
-      if (!sum || sum.length > 900) return;
+      if (!sum || sum.length > 2000) return;
       var rec = msgObj.meta.callRecord;
       rec.summary = sum;
       var modeTxt = rec.mode === 'video' ? '视频通话' : '语音通话';
