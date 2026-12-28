@@ -1980,8 +1980,8 @@
     }
 
     var cfg = ttsReadyNow() ? window.ttsCfg() : null;
-    // 按 ~22 字左右分批合成语音（单并发温和预拉 + 失败自动重试一次，防 OpenAI 格式接口并发限流）
-    var batches = buildTtsBatches(lines, 22);
+    // 按 ~48 字左右分批合成语音（单并发温和预拉 + 失败自动重试一次，兼顾连贯语气与首句响应）
+    var batches = buildTtsBatches(lines, 48);
     var prefetched = {};
     var fetchBatch = function (bIdx) {
       if (bIdx >= batches.length || prefetched[bIdx]) return;
@@ -2954,13 +2954,77 @@
       stripIncomingTagFromRow(el);
     });
 
+    // 连续气泡合并拦截：AI 在一轮回复最前面写了 [通话回复] 后，后续被拆成多个气泡的消息也一并转入电话念白
+    var burstActive = false;
+    var burstLastAt = 0;
+    var burstTimer = null;
+    var burstLines = [];
+    var burstTone = '';
+    var burstHangup = false;
+    var burstChain = Promise.resolve();
+    var BURST_WINDOW_MS = 6500;
+    var BURST_DEBOUNCE_MS = 700;
+
+    function resetCallReplyBurst() {
+      burstActive = false;
+      burstLastAt = 0;
+      if (burstTimer) { clearTimeout(burstTimer); burstTimer = null; }
+      burstLines = [];
+      burstTone = '';
+      burstHangup = false;
+    }
+
+    function flushCallReplyBurst() {
+      burstTimer = null;
+      if (state.phase !== 'connected') {
+        burstLines = [];
+        burstTone = '';
+        burstHangup = false;
+        return;
+      }
+      var linesToPlay = burstLines.splice(0);
+      var toneToUse = burstTone;
+      var hangupAfter = burstHangup;
+      burstTone = '';
+      burstHangup = false;
+
+      if (linesToPlay.length) {
+        var joinedRaw = linesToPlay.join('\n');
+        state.sessionTurns.push({
+          role: 'assistant',
+          text: cleanDisplayText(joinedRaw),
+          rawText: joinedRaw,
+          ts: Date.now()
+        });
+        saveActiveCallDraft();
+        burstChain = burstChain.then(function () {
+          if (state.phase !== 'connected') return;
+          return playReplyLines(linesToPlay, (state.charObj && state.charObj.name) || '对方', toneToUse).then(function () {
+            if (hangupAfter && state.phase === 'connected') {
+              setTimeout(function () {
+                if (state.phase === 'connected') { notify('对方已挂断'); endCall('ended'); }
+              }, 600);
+            }
+          });
+        }).catch(function () {});
+      } else if (hangupAfter && state.phase === 'connected') {
+        burstChain = burstChain.then(function () {
+          if (state.phase === 'connected') { notify('对方已挂断'); endCall('ended'); }
+        }).catch(function () {});
+      }
+    }
+
     var mo = new MutationObserver(function (muts) {
       muts.forEach(function (m) {
         m.addedNodes.forEach(function (node) {
           if (!node || node.nodeType !== 1 || !node.classList.contains('row')) return;
           var id = node.getAttribute('data-id');
           if (!id) return;
-          if (node.classList.contains('me')) return;
+          if (node.classList.contains('me')) {
+            // 用户在聊天框发了新消息，结束上一轮 [通话回复] 的连续拦截窗口
+            resetCallReplyBurst();
+            return;
+          }
 
           var bub = node.querySelector('.bubble');
           if (!bub) return;
@@ -2979,12 +3043,16 @@
           }
           markIncomingHandled(id);
 
-          // 情况 A：连麦中，AI 在聊天页选择了 [通话回复] → 直接转到电话语音念白与字幕，不在聊天框刷屏
-          if (state.phase === 'connected' && /[\[［]\s*通话回复\s*[\]］]/.test(rawText)) {
+          // 情况 A：连麦中，AI 在聊天页选择了 [通话回复] → 整轮连续气泡全部隐藏并合并转到电话语音念白与字幕
+          var hasCallReplyTag = /[\[［]\s*通话回复\s*[\]］]/.test(rawText);
+          var inBurstWindow = burstActive && (Date.now() - burstLastAt) < BURST_WINDOW_MS;
+          if (state.phase === 'connected' && (hasCallReplyTag || inBurstWindow)) {
             state.idleSec = 0;
             state.idleNudgeCount = 0;
+            burstActive = true;
+            burstLastAt = Date.now();
             var spokenRaw = rawText.replace(/[\[［]\s*通话回复\s*[\]］]/g, '').trim();
-            // 隐藏该文字气泡并把数据库里对应消息标为 hidden，避免重复刷屏
+            // 隐藏该文字气泡并把数据库里对应消息标为 hidden，避免在聊天框刷屏
             node.style.display = 'none';
             if (typeof window.dbGet === 'function' && typeof window.dbPut === 'function') {
               window.dbGet('messages', id).then(function (rec) {
@@ -3005,29 +3073,20 @@
               if (changed) { saveCharVn(state.cid, state.assets); renderStageVisuals(); }
               var chatCtrl = parseCallControlDirectives(spokenRaw);
               if (chatCtrl.switchMode) applyCallModeSwitch(chatCtrl.switchMode);
+              if (chatCtrl.hangup) burstHangup = true;
+              var tIns = extractToneInstruction(spokenRaw);
+              if (tIns && !burstTone) burstTone = tIns;
               var lines = splitSentences(spokenRaw);
               if (lines.length) {
-                var joinedRaw = lines.join('\n');
-                state.sessionTurns.push({
-                  role: 'assistant',
-                  text: cleanDisplayText(joinedRaw),
-                  rawText: joinedRaw,
-                  ts: Date.now()
-                });
-                saveActiveCallDraft();
-                playReplyLines(lines, (state.charObj && state.charObj.name) || '对方', extractToneInstruction(spokenRaw)).then(function () {
-                  if (chatCtrl.hangup && state.phase === 'connected') {
-                    setTimeout(function () {
-                      if (state.phase === 'connected') { notify('对方已挂断'); endCall('ended'); }
-                    }, 600);
-                  }
-                });
-              } else if (chatCtrl.hangup && state.phase === 'connected') {
-                notify('对方已挂断');
-                endCall('ended');
+                lines.forEach(function (ln) { burstLines.push(ln); });
               }
+              if (burstTimer) clearTimeout(burstTimer);
+              burstTimer = setTimeout(flushCallReplyBurst, BURST_DEBOUNCE_MS);
             }
             return;
+          }
+          if (state.phase !== 'connected' && burstActive) {
+            resetCallReplyBurst();
           }
 
           // 情况 B：空闲时，AI 主动发起 [发起视频通话] / [发起语音通话]
