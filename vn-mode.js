@@ -2954,63 +2954,209 @@
       stripIncomingTagFromRow(el);
     });
 
-    // 连续气泡合并拦截：AI 在一轮回复最前面写了 [通话回复] 后，后续被拆成多个气泡的消息也一并转入电话念白
+    // 连续气泡合并拦截 + 单并发边播边预拉队列：
+    // 1) AI 在回复开头写了 [通话回复] 后，后续被拆成多个气泡的消息也一并隐藏并转入通话
+    // 2) 全局最多只有 1 条 TTS 请求在飞，播上一句时提前合成下一句，彻底去掉句间干等
     var burstActive = false;
     var burstLastAt = 0;
     var burstTimer = null;
     var burstLines = [];
     var burstTone = '';
     var burstHangup = false;
-    var burstChain = Promise.resolve();
+    var burstTurnRef = null;
+    var qPlaying = false;
+    var qInFlight = false;
+    var qPrefetch = null; // { subLines, promise }
+    var qToken = 0;
     var BURST_WINDOW_MS = 6500;
-    var BURST_DEBOUNCE_MS = 700;
+    var BURST_DEBOUNCE_MS = 320;
 
     function resetCallReplyBurst() {
       burstActive = false;
       burstLastAt = 0;
+      burstTurnRef = null;
       if (burstTimer) { clearTimeout(burstTimer); burstTimer = null; }
-      burstLines = [];
-      burstTone = '';
-      burstHangup = false;
+      if (!qPlaying) {
+        burstLines = [];
+        burstTone = '';
+        burstHangup = false;
+        qPrefetch = null;
+        qInFlight = false;
+      }
     }
 
-    function flushCallReplyBurst() {
+    function takeNextBurstBatch() {
+      if (!burstLines.length) return [];
+      var packed = buildTtsBatches(burstLines, 48);
+      var sub = packed[0] || [];
+      if (sub.length) burstLines.splice(0, sub.length);
+      return sub;
+    }
+
+    function startTtsFetchForBatch(subLines, token, toneIns) {
+      var curCfg = ttsReadyNow() ? window.ttsCfg() : null;
+      if (!curCfg || !state.prefs.autoTts) return Promise.resolve(null);
+      var joined = subLines.join(' ');
+      var prep = prepareTtsCall(joined, curCfg, toneIns);
+      if (!prep.text) return Promise.resolve(null);
+      qInFlight = true;
+      var p = (async function () {
+        try {
+          for (var attempt = 0; attempt < 2; attempt++) {
+            if (token !== state.playToken || state.phase !== 'connected' || !state.prefs.autoTts) return null;
+            try {
+              var resBlob = await window.ttsBlob(prep.text, curCfg, prep.instructions || undefined);
+              if (resBlob) return resBlob;
+            } catch (_) {}
+            if (attempt === 0) await waitMs(750);
+          }
+          return null;
+        } finally {
+          qInFlight = false;
+        }
+      })();
+      return p;
+    }
+
+    function maybePrefetchNextBurst(token) {
+      if (!qPlaying || qInFlight || qPrefetch) return;
+      if (token !== state.playToken || state.phase !== 'connected') return;
+      if (!state.prefs.autoTts || !ttsReadyNow() || !burstLines.length) return;
+      var nextSub = takeNextBurstBatch();
+      if (!nextSub.length) return;
+      qPrefetch = {
+        subLines: nextSub,
+        promise: startTtsFetchForBatch(nextSub, token, burstTone)
+      };
+    }
+
+    async function runBurstQueue() {
       burstTimer = null;
+      if (qPlaying) {
+        maybePrefetchNextBurst(qToken);
+        return;
+      }
       if (state.phase !== 'connected') {
         burstLines = [];
         burstTone = '';
         burstHangup = false;
+        qPrefetch = null;
+        qInFlight = false;
         return;
       }
-      var linesToPlay = burstLines.splice(0);
-      var toneToUse = burstTone;
-      var hangupAfter = burstHangup;
-      burstTone = '';
-      burstHangup = false;
+      if (!burstLines.length && !qPrefetch) {
+        if (burstHangup) {
+          burstHangup = false;
+          setTimeout(function () {
+            if (state.phase === 'connected') { notify('对方已挂断'); endCall('ended'); }
+          }, 600);
+        }
+        return;
+      }
 
-      if (linesToPlay.length) {
-        var joinedRaw = linesToPlay.join('\n');
-        state.sessionTurns.push({
-          role: 'assistant',
-          text: cleanDisplayText(joinedRaw),
-          rawText: joinedRaw,
-          ts: Date.now()
-        });
-        saveActiveCallDraft();
-        burstChain = burstChain.then(function () {
-          if (state.phase !== 'connected') return;
-          return playReplyLines(linesToPlay, (state.charObj && state.charObj.name) || '对方', toneToUse).then(function () {
-            if (hangupAfter && state.phase === 'connected') {
-              setTimeout(function () {
-                if (state.phase === 'connected') { notify('对方已挂断'); endCall('ended'); }
-              }, 600);
+      qPlaying = true;
+      stopCallTts();
+      state.lyricUserScrolled = false;
+      var token = state.playToken;
+      qToken = token;
+      state.playingTts = true;
+      var charName = (state.charObj && state.charObj.name) || '对方';
+
+      if (state.prefs.autoTts && !ttsReadyNow() && !state.ttsWarned) {
+        state.ttsWarned = true;
+        notify('未配置语音合成，当前以字幕模式通话');
+      }
+
+      try {
+        while (token === state.playToken && state.phase === 'connected' && (qPrefetch || burstLines.length)) {
+          var subLines = null;
+          var blobPromise = null;
+          if (qPrefetch) {
+            subLines = qPrefetch.subLines;
+            blobPromise = qPrefetch.promise;
+            qPrefetch = null;
+          } else {
+            subLines = takeNextBurstBatch();
+            if (!subLines.length) break;
+          }
+
+          var canSpeakNow = state.prefs.autoTts && ttsReadyNow();
+          if (!canSpeakNow) {
+            await rollLyricsSilently(subLines, charName, token);
+            continue;
+          }
+
+          pushLyric(subLines[0], charName, subLines[0], false);
+          if (!blobPromise) {
+            blobPromise = startTtsFetchForBatch(subLines, token, burstTone);
+          }
+          var blob = await blobPromise;
+          if (token !== state.playToken || state.phase !== 'connected') break;
+
+          if (!state.prefs.autoTts) {
+            await waitMs(Math.min(2200, Math.max(900, visibleLen(subLines[0]) * 110)));
+            if (subLines.length > 1) await rollLyricsSilently(subLines.slice(1), charName, token);
+            continue;
+          }
+          if (!blob) {
+            await waitMs(Math.min(3400, Math.max(1400, visibleLen(subLines[0]) * 135)));
+            if (subLines.length > 1) await rollLyricsSilently(subLines.slice(1), charName, token);
+            continue;
+          }
+
+          // 当前句已拿到音频准备播放，立刻单并发预拉下一批（最多 1 条在途请求）
+          maybePrefetchNextBurst(token);
+
+          if (subLines.length <= 1) {
+            await playBlobAudio(blob, token);
+          } else {
+            var weights = subLines.map(function (s) { return Math.max(4, visibleLen(s)) + 2.5; });
+            var totalW = weights.reduce(function (acc, w) { return acc + w; }, 0);
+            var thresholds = [];
+            var cum = 0;
+            for (var j = 0; j < weights.length; j++) {
+              thresholds.push(cum / totalW);
+              cum += weights[j];
             }
-          });
-        }).catch(function () {});
-      } else if (hangupAfter && state.phase === 'connected') {
-        burstChain = burstChain.then(function () {
-          if (state.phase === 'connected') { notify('对方已挂断'); endCall('ended'); }
-        }).catch(function () {});
+            var shownIdx = 0;
+            var estTotalSec = Math.max(2.5, totalW * 0.17);
+            await playBlobAudio(blob, token, function (ratio, curSec) {
+              if (token !== state.playToken || state.phase !== 'connected') return;
+              var r = ratio >= 0 ? ratio : Math.min(0.99, (curSec || 0) / estTotalSec);
+              var targetIdx = shownIdx;
+              while (targetIdx + 1 < subLines.length && r >= thresholds[targetIdx + 1]) {
+                targetIdx++;
+              }
+              if (targetIdx > shownIdx) {
+                shownIdx = targetIdx;
+                pushLyric(subLines[shownIdx], charName, subLines[shownIdx], false);
+              }
+            });
+            if (token === state.playToken && state.phase === 'connected' && !state.prefs.autoTts && shownIdx + 1 < subLines.length) {
+              await rollLyricsSilently(subLines.slice(shownIdx + 1), charName, token);
+            }
+          }
+
+          // 句间保留 320ms 自然换气停顿
+          if (token === state.playToken && state.phase === 'connected' && state.prefs.autoTts && (qPrefetch || burstLines.length)) {
+            await waitMs(320);
+          }
+        }
+      } finally {
+        qPlaying = false;
+        if (token === state.playToken) {
+          state.playingTts = false;
+          setSpeakingUi(false);
+        }
+        var doHangup = burstHangup && !burstLines.length && !qPrefetch;
+        if (token === state.playToken && state.phase === 'connected' && (qPrefetch || burstLines.length)) {
+          runBurstQueue();
+        } else if (doHangup && state.phase === 'connected') {
+          burstHangup = false;
+          setTimeout(function () {
+            if (state.phase === 'connected') { notify('对方已挂断'); endCall('ended'); }
+          }, 600);
+        }
       }
     }
 
@@ -3043,12 +3189,17 @@
           }
           markIncomingHandled(id);
 
-          // 情况 A：连麦中，AI 在聊天页选择了 [通话回复] → 整轮连续气泡全部隐藏并合并转到电话语音念白与字幕
+          // 情况 A：连麦中，AI 在聊天页选择了 [通话回复] → 整轮连续气泡隐藏并送入单并发边播边预拉队列
           var hasCallReplyTag = /[\[［]\s*通话回复\s*[\]］]/.test(rawText);
           var inBurstWindow = burstActive && (Date.now() - burstLastAt) < BURST_WINDOW_MS;
           if (state.phase === 'connected' && (hasCallReplyTag || inBurstWindow)) {
             state.idleSec = 0;
             state.idleNudgeCount = 0;
+            var isNewBurst = hasCallReplyTag || !burstActive;
+            if (isNewBurst) {
+              burstTurnRef = null;
+              burstTone = '';
+            }
             burstActive = true;
             burstLastAt = Date.now();
             var spokenRaw = rawText.replace(/[\[［]\s*通话回复\s*[\]］]/g, '').trim();
@@ -3078,10 +3229,29 @@
               if (tIns && !burstTone) burstTone = tIns;
               var lines = splitSentences(spokenRaw);
               if (lines.length) {
+                var joinedSeg = lines.join('\n');
+                if (!burstTurnRef) {
+                  burstTurnRef = {
+                    role: 'assistant',
+                    text: cleanDisplayText(joinedSeg),
+                    rawText: joinedSeg,
+                    ts: Date.now()
+                  };
+                  state.sessionTurns.push(burstTurnRef);
+                } else {
+                  burstTurnRef.rawText = (burstTurnRef.rawText ? burstTurnRef.rawText + '\n' : '') + joinedSeg;
+                  burstTurnRef.text = cleanDisplayText(burstTurnRef.rawText);
+                }
+                saveActiveCallDraft();
                 lines.forEach(function (ln) { burstLines.push(ln); });
               }
-              if (burstTimer) clearTimeout(burstTimer);
-              burstTimer = setTimeout(flushCallReplyBurst, BURST_DEBOUNCE_MS);
+              if (qPlaying) {
+                // 正在念上一句：若后台空闲，立刻提前合成新到达的这一批
+                maybePrefetchNextBurst(qToken);
+              } else {
+                if (burstTimer) clearTimeout(burstTimer);
+                burstTimer = setTimeout(runBurstQueue, BURST_DEBOUNCE_MS);
+              }
             }
             return;
           }
