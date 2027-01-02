@@ -2188,6 +2188,92 @@
     updateInputModeUi();
   }
 
+  /* -------------------- 通话内真实时间戳校准（防假“晾了几小时”提示） -------------------- */
+  function getLastCallTs(roleFilter) {
+    var turns = state.sessionTurns || [];
+    for (var i = turns.length - 1; i >= 0; i--) {
+      var t = turns[i];
+      if (!t || !t.ts) continue;
+      if (roleFilter && t.role !== roleFilter) continue;
+      return Number(t.ts) || 0;
+    }
+    return 0;
+  }
+
+  function formatGapBrief(ms) {
+    if (typeof window.fmtGap === 'function') return window.fmtGap(ms);
+    var m = Math.round(ms / 60000);
+    if (m < 60) return m + ' 分钟';
+    var hh = Math.floor(m / 60);
+    if (hh < 24) return hh + ' 小时' + (m % 60 ? ' ' + (m % 60) + ' 分钟' : '');
+    var d = Math.floor(hh / 24);
+    return d + ' 天' + (hh % 24 ? ' ' + (hh % 24) + ' 小时' : '');
+  }
+
+  function fixStaleTimeGapInSystem(sysText) {
+    var s = String(sysText || '');
+    var lastAiTs = getLastCallTs('assistant');
+    // 通话里 AI 还没开过口（比如刚接通第 1 句），保留主程序真实的通话前间隔
+    if (!lastAiTs) return s;
+    var realGap = Date.now() - lastAiTs;
+    var gapRe = /\n?距离你上一次回复已经过去了[^\n]*/g;
+    if (realGap > 10 * 60 * 1000) {
+      var replacement = '\n距离你上一次回复已经过去了 ' + formatGapBrief(realGap) + '。请按这个时间感来说话（比如隔了很久会问候、半夜会说该睡了、饭点会提吃饭），自然就好，不要机械地报时。';
+      return gapRe.test(s) ? s.replace(gapRe, replacement) : s;
+    }
+    return s.replace(gapRe, '');
+  }
+
+  function stripStaleLeadingGap(text) {
+    return String(text || '').replace(/^\[间隔\s+[^\]]+\]\s*/, '');
+  }
+
+  function stripStaleGapOnLastUserMsg(body) {
+    var lastTurnTs = getLastCallTs();
+    if (!lastTurnTs || (Date.now() - lastTurnTs > 30 * 60 * 1000)) return false;
+    var changed = false;
+    // OpenAI 格式: body.messages
+    if (body && Array.isArray(body.messages)) {
+      for (var i = body.messages.length - 1; i >= 0; i--) {
+        var m = body.messages[i];
+        if (!m || m.role !== 'user') continue;
+        if (typeof m.content === 'string') {
+          var n1 = stripStaleLeadingGap(m.content);
+          if (n1 !== m.content) { m.content = n1; changed = true; }
+        } else if (Array.isArray(m.content)) {
+          for (var j = 0; j < m.content.length; j++) {
+            var part = m.content[j];
+            if (part && part.type === 'text' && typeof part.text === 'string') {
+              var n2 = stripStaleLeadingGap(part.text);
+              if (n2 !== part.text) { part.text = n2; changed = true; }
+              break;
+            }
+          }
+        }
+        break;
+      }
+    }
+    // Gemini 格式: body.contents
+    if (body && Array.isArray(body.contents)) {
+      for (var k = body.contents.length - 1; k >= 0; k--) {
+        var c = body.contents[k];
+        if (!c || (c.role && c.role !== 'user')) continue;
+        if (Array.isArray(c.parts)) {
+          for (var p = 0; p < c.parts.length; p++) {
+            var pt = c.parts[p];
+            if (pt && typeof pt.text === 'string') {
+              var n3 = stripStaleLeadingGap(pt.text);
+              if (n3 !== pt.text) { pt.text = n3; changed = true; }
+              break;
+            }
+          }
+        }
+        break;
+      }
+    }
+    return changed;
+  }
+
   /* -------------------- 调用 LLM 生成通话回复 -------------------- */
   function buildCallSystemAddon() {
     var isVid = state.mode === 'video';
@@ -2250,14 +2336,20 @@
 
     try {
       var prompt = await window.buildPrompt(char, { preview: true });
-      var sys = String(prompt.system || '') + buildCallSystemAddon();
+      var sys = fixStaleTimeGapInSystem(String(prompt.system || '')) + buildCallSystemAddon();
       var msgs = Array.isArray(prompt.messages) ? prompt.messages.slice() : [];
 
-      // 追加本次通话内已经发生的轮次（不写进全局历史，只供本次通话连贯记忆；相邻同角色纯文本自动合并，避免模型复读）
+      // 追加本次通话内已经发生的轮次（不写进全局历史，只供本次通话连贯记忆；超过 30 分钟真实冷场才打 [间隔 X]）
       var priorTurns = state.sessionTurns.slice(0, Math.max(0, state.sessionTurns.length - pendingSnapshot.length));
+      var prevTurnTs = 0;
       priorTurns.slice(-16).forEach(function (t) {
         var txt = cleanDisplayText(t.text || t.rawText || '');
         if (!txt) return;
+        var tTs = Number(t.ts) || 0;
+        if (prevTurnTs && tTs && (tTs - prevTurnTs > 30 * 60 * 1000)) {
+          txt = '[间隔 ' + formatGapBrief(tTs - prevTurnTs) + '] ' + txt;
+        }
+        if (tTs) prevTurnTs = tTs;
         var prev = msgs.length ? msgs[msgs.length - 1] : null;
         if (prev && prev.role === t.role && typeof prev.content === 'string') {
           prev.content += '\n' + txt;
@@ -2922,17 +3014,33 @@
                 + '- 如果这句话你是打字发在文字聊天框的，就直接正常输出文字，不要加 [通话回复]。';
             }
             if (hint) {
+              var bodyChanged = false;
+              var inActiveCall = state.phase === 'connected' && (!window.cur || !state.cid || window.cur.id === state.cid);
               var tagKey = state.phase === 'idle' ? '[通话能力]' : '【实时连麦同步】';
               if (Array.isArray(body.messages) && body.messages.length && body.messages[0].role === 'system' && typeof body.messages[0].content === 'string') {
+                if (inActiveCall) {
+                  var fixedOaiSys = fixStaleTimeGapInSystem(body.messages[0].content);
+                  if (fixedOaiSys !== body.messages[0].content) { body.messages[0].content = fixedOaiSys; bodyChanged = true; }
+                }
                 if (body.messages[0].content.indexOf(tagKey) < 0) {
                   body.messages[0].content += hint;
-                  init = Object.assign({}, init, { body: JSON.stringify(body) });
+                  bodyChanged = true;
                 }
               } else if (body.systemInstruction && Array.isArray(body.systemInstruction.parts) && body.systemInstruction.parts[0] && typeof body.systemInstruction.parts[0].text === 'string') {
+                if (inActiveCall) {
+                  var fixedGemSys = fixStaleTimeGapInSystem(body.systemInstruction.parts[0].text);
+                  if (fixedGemSys !== body.systemInstruction.parts[0].text) { body.systemInstruction.parts[0].text = fixedGemSys; bodyChanged = true; }
+                }
                 if (body.systemInstruction.parts[0].text.indexOf(tagKey) < 0) {
                   body.systemInstruction.parts[0].text += hint;
-                  init = Object.assign({}, init, { body: JSON.stringify(body) });
+                  bodyChanged = true;
                 }
+              }
+              if (inActiveCall && stripStaleGapOnLastUserMsg(body)) {
+                bodyChanged = true;
+              }
+              if (bodyChanged) {
+                init = Object.assign({}, init, { body: JSON.stringify(body) });
               }
             }
           }
@@ -3241,6 +3349,7 @@
                 } else {
                   burstTurnRef.rawText = (burstTurnRef.rawText ? burstTurnRef.rawText + '\n' : '') + joinedSeg;
                   burstTurnRef.text = cleanDisplayText(burstTurnRef.rawText);
+                  burstTurnRef.ts = Date.now();
                 }
                 saveActiveCallDraft();
                 lines.forEach(function (ln) { burstLines.push(ln); });
